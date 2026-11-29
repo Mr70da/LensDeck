@@ -2,7 +2,8 @@ import Foundation
 import IOKit.hid
 import simd
 
-/// Head orientation from the RayNeo Air 4 Pro's motion sensor (500 Hz over USB HID).
+/// Head orientation from the glasses' motion sensor: RayNeo Air (500 Hz over USB HID) natively, and
+/// XREAL / VITURE / Rokid through OtherGlassesSensor, which feeds samples into `feed(acc:gyro:dt:)`.
 /// Glasses -> host frames: 0x99 0x65 …, accel float[3] m/s² @4, gyro float[3] deg/s @16, tick uint32 @40 (100 µs).
 /// Device axes: x right, y up, -z forward (same as SceneKit's camera).
 /// Protocol from github.com/Fuut4/rayneo-pin (MIT). Fusion: Mahony-style complementary filter —
@@ -28,6 +29,9 @@ final class HeadTracker {
     private var manager: IOHIDManager?
     private var thread: Thread?
     private var device: IOHIDDevice?
+    private var others: OtherGlassesSensor?
+    /// Quick head gestures (nod, double turn); callbacks arrive on the main queue.
+    let gestures = HeadGestures()
 
     init() {
         // Start from the bias learned last time: if the app starts while you're wearing the glasses,
@@ -64,6 +68,11 @@ final class HeadTracker {
     }
 
     func start() {
+        if others == nil, Settings.otherGlasses {
+            let o = OtherGlassesSensor { [weak self] acc, gyro, dt in self?.feed(acc: acc, gyro: gyro, dt: dt) }
+            others = o
+            o.start()
+        }
         guard thread == nil else { return }
         let t = Thread { [weak self] in self?.run() }
         t.name = "HeadTracker"
@@ -99,6 +108,8 @@ final class HeadTracker {
 
     private func attach(_ dev: IOHIDDevice) {
         device = dev
+        GlassesRegistry.connectedName = "RayNeo Air"
+        GlassesRegistry.rayNeoPresent = true
         var frame = [UInt8](repeating: 0, count: 64)
         frame[0] = 0x66; frame[1] = 0x01   // IMU on
         IOHIDDeviceSetReport(dev, kIOHIDReportTypeOutput, 0, frame, frame.count)
@@ -114,25 +125,38 @@ final class HeadTracker {
         let gyro = SIMD3(f(16), f(20), f(24)) * (.pi / 180)
         let tick = raw.loadUnaligned(fromByteOffset: 40, as: UInt32.self)
         lock.lock()
-        update(acc: acc, gyro: gyro, tick: tick)
+        defer { lock.unlock() }
+        if initialized {
+            guard tick != lastTick else { return }   // the glasses resend the last sample when idle
+        }
+        var dt = Double(tick &- lastTick) * 1e-4
+        lastTick = tick
+        if dt <= 0 || dt > 0.05 { dt = 0.002 }
+        update(acc: acc, gyro: gyro, dt: dt)
         lastSample = Date()
-        lock.unlock()
     }
 
-    private func update(acc: SIMD3<Double>, gyro: SIMD3<Double>, tick: UInt32) {
+    /// One motion sample from any glasses, already in this tracker's axes (x right, y up, -z forward):
+    /// acceleration in m/s² (reads +9.8 on "up" when still), rotation in rad/s, dt in seconds.
+    func feed(acc: SIMD3<Double>, gyro: SIMD3<Double>, dt: Double) {
+        lock.lock(); defer { lock.unlock() }
+        update(acc: acc, gyro: gyro, dt: min(max(dt, 0.0002), 0.05))
+        lastSample = Date()
+    }
+
+    private func update(acc rawAcc: SIMD3<Double>, gyro rawGyro: SIMD3<Double>, dt: Double) {
+        // "Reverse" settings: mirror left/right (flips yaw), or turn the sensor around (flips pitch).
+        var acc = rawAcc, gyro = rawGyro
+        if Settings.invertYaw { acc.x = -acc.x; gyro = SIMD3(gyro.x, -gyro.y, -gyro.z) }
+        if Settings.invertPitch { acc = SIMD3(-acc.x, acc.y, -acc.z); gyro = SIMD3(-gyro.x, gyro.y, -gyro.z) }
         if !initialized {
             guard simd_length(acc) > 1 else { return }
             q = simd_quatd(from: simd_normalize(acc), to: SIMD3(0, 1, 0))
             lpGyro = gyro
             fastGyro = gyro
-            lastTick = tick
             initialized = true
             return
         }
-        guard tick != lastTick else { return }   // the glasses resend the last sample when idle
-        var dt = Double(tick &- lastTick) * 1e-4
-        lastTick = tick
-        if dt <= 0 || dt > 0.05 { dt = 0.002 }
 
         // Gyro bias (what the gyro reads when not turning). Uncorrected, it turns the view slowly, mostly
         // to one side. 1) Measure it in the first still half-second. 2) If there's none (worn from the start),
@@ -160,6 +184,7 @@ final class HeadTracker {
         }
 
         var w = gyro - bias
+        gestures.add(rate: fastGyro - bias, dt: dt)
         let an = simd_length(acc)
         if an > 7, an < 12.5 {
             let measuredUp = acc / an

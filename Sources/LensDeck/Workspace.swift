@@ -193,6 +193,56 @@ final class Workspace {
 
     func togglePin() { view.flash(view.togglePinGazed(), duration: 2); controls?.refresh() }
 
+    /// Double head-turn (or ⌃⌥← / ⌃⌥→): the next screen on that side comes in front of you.
+    func switchScreen(toRight: Bool) {
+        view.flash(view.switchScreen(toRight: toRight))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.mouseToGaze() }
+    }
+
+    func toggleCurved() {
+        Settings.curved.toggle()
+        view.curved = Settings.curved
+        view.flash(Settings.curved ? "Curved screens" : "Flat screens")
+        controls?.refresh()
+    }
+
+    // MARK: Layouts
+
+    /// Puts a saved layout in place: screens, their shapes, distance, size and head tracking.
+    func apply(_ l: WorkspaceLayout) {
+        UserDefaults.standard.set(l.resolutions, forKey: "workspaceResolutions")
+        if l.screens != screenCount { setScreenCount(l.screens) }
+        for (i, r) in l.resolutions.enumerated() where i < displays.count {
+            let p = r.split(separator: "x").compactMap { Int($0) }
+            if p.count == 2, resolution(of: i) != CGSize(width: p[0], height: p[1]) {
+                let d = displays[i], c = captures[i]
+                d.setResolution(width: p[0], height: p[1]) { c.resize(d.pixelSize) }
+            }
+        }
+        view.distance = l.distance
+        view.panelScale = CGFloat(l.size)
+        view.follow = HeadFollow(rawValue: l.follow) ?? .both
+        view.headSpeed = l.headSpeed
+        view.steadiness = WorkspaceView.Steadiness(rawValue: l.steadiness) ?? .medium
+        view.stopAtEdges = l.stopAtEdges
+        Settings.curved = l.curved
+        view.curved = l.curved
+        UserDefaults.standard.set(l.name, forKey: "workspaceLayout")
+        view.recenter()
+        view.flash("Layout: \(l.name)", duration: 2)
+        controls?.refresh()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.arrange() }
+    }
+
+    /// The setup as it is now, under a name.
+    func currentLayout(named name: String) -> WorkspaceLayout {
+        WorkspaceLayout(name: name, screens: screenCount,
+                        resolutions: displays.indices.map { let r = resolution(of: $0); return "\(Int(r.width))x\(Int(r.height))" },
+                        distance: view.distance, size: Double(view.panelScale), follow: view.follow.rawValue,
+                        headSpeed: view.headSpeed, steadiness: view.steadiness.rawValue, curved: view.curved,
+                        stopAtEdges: view.stopAtEdges)
+    }
+
     func setFollow(_ f: HeadFollow) {
         view.follow = f
         if f != .both { view.recenter() }
@@ -269,6 +319,9 @@ final class Workspace {
         hotKeys.register(kVK_ANSI_Period, mods) { [weak self] in self?.bigger() }
         hotKeys.register(kVK_ANSI_Comma, mods) { [weak self] in self?.smaller() }
         hotKeys.register(kVK_ANSI_S, mods) { [weak self] in self?.cycleSteadiness() }
+        hotKeys.register(kVK_ANSI_C, mods) { [weak self] in self?.toggleCurved() }
+        hotKeys.register(kVK_LeftArrow, mods) { [weak self] in self?.switchScreen(toRight: false) }
+        hotKeys.register(kVK_RightArrow, mods) { [weak self] in self?.switchScreen(toRight: true) }
     }
 
     static let shortcutsText = """
@@ -279,8 +332,49 @@ final class Workspace {
     ⌃⌥]  / ⌃⌥[  head speed faster / slower (switch screens with smaller head turns)
     ⌃⌥.  / ⌃⌥,  screens bigger / smaller        ⌃⌥S  steadiness
     ⌃⌥M  mouse to the screen you look at     ⌃⌥G  mouse follows your eyes on/off
+    ⌃⌥←  / ⌃⌥→  (or a quick double head-turn) bring the next screen in front
+    ⌃⌥C  curved / flat screens
     ⌃⌥Q  leave the virtual desktop
     """
+}
+
+// MARK: - Layouts
+
+/// A named Virtual Desktop setup ("Coding", "Movie night", or your own).
+struct WorkspaceLayout: Codable, Equatable {
+    var name: String
+    var screens: Int
+    var resolutions: [String]          // "2560x1440" per screen
+    var distance: Float
+    var size: Double
+    var follow: Int
+    var headSpeed: Float
+    var steadiness: Int
+    var curved: Bool
+    var stopAtEdges: Bool
+
+    static let builtIn: [WorkspaceLayout] = [
+        WorkspaceLayout(name: "Coding", screens: 3, resolutions: ["2560x1440", "1920x1080", "1920x1080"], distance: 4.5,
+                        size: 1.0, follow: HeadFollow.horizontal.rawValue, headSpeed: 1.0, steadiness: 1, curved: true, stopAtEdges: true),
+        WorkspaceLayout(name: "Movie night", screens: 1, resolutions: ["1920x1080"], distance: 7,
+                        size: 1.8, follow: HeadFollow.both.rawValue, headSpeed: 1.0, steadiness: 2, curved: true, stopAtEdges: false),
+        WorkspaceLayout(name: "Ultrawide focus", screens: 1, resolutions: ["3440x1440"], distance: 4.5,
+                        size: 1.15, follow: HeadFollow.horizontal.rawValue, headSpeed: 1.0, steadiness: 1, curved: true, stopAtEdges: true),
+        WorkspaceLayout(name: "Laptop + 2", screens: 2, resolutions: ["1920x1080", "1920x1080"], distance: 5,
+                        size: 1.0, follow: HeadFollow.horizontal.rawValue, headSpeed: 1.3, steadiness: 1, curved: false, stopAtEdges: true),
+    ]
+
+    private static let key = "workspaceLayouts"
+    static var saved: [WorkspaceLayout] {
+        get { (UserDefaults.standard.data(forKey: key)).flatMap { try? JSONDecoder().decode([WorkspaceLayout].self, from: $0) } ?? [] }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: key) }
+    }
+    static func save(_ l: WorkspaceLayout) {
+        var all = saved.filter { $0.name != l.name }
+        all.append(l)
+        saved = all
+    }
+    static func delete(_ name: String) { saved = saved.filter { $0.name != name } }
 }
 
 // MARK: - Global hot keys (Carbon: no Accessibility permission needed)
@@ -334,6 +428,8 @@ final class WorkspaceControls: NSPanel {
     private let pin = IconButton("pin", "Pin / unpin the screen you look at (⌃⌥P)", target: nil, action: nil)
     private let mouse = IconButton("cursorarrow.rays", "Mouse follows your eyes (⌃⌥G)", target: nil, action: nil)
     private let count = NSTextField(labelWithString: "")
+    private let curvedButton = IconButton("pano", "Curved / flat screens (⌃⌥C)", target: nil, action: nil)
+    private let layouts = NSPopUpButton(frame: .zero, pullsDown: true)
     // Settings rows (gear button)
     private let settings = NSStackView()
     private let speedSlider = NSSlider(value: 1, minValue: 0.3, maxValue: 3, target: nil, action: nil)
@@ -389,6 +485,11 @@ final class WorkspaceControls: NSPanel {
         follow.action = #selector(followChanged)
 
         pin.target = self; pin.action = #selector(pinTapped)
+        curvedButton.target = self; curvedButton.action = #selector(curvedTapped)
+        layouts.bezelStyle = .recessed
+        layouts.controlSize = .small
+        layouts.toolTip = "Saved layouts: screens, shapes, distance and head tracking in one click"
+        rebuildLayoutsMenu()
         mouse.target = self; mouse.action = #selector(mouseTapped)
         count.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
         count.textColor = .white
@@ -403,10 +504,10 @@ final class WorkspaceControls: NSPanel {
             button("scope", "Recenter (⌃⌥R)", #selector(recenterTapped)),
             button("minus.magnifyingglass", "Farther (⌃⌥−)", #selector(fartherTapped)),
             button("plus.magnifyingglass", "Closer (⌃⌥=)", #selector(closerTapped)),
-            pin, follow, mouse,
+            pin, curvedButton, follow, mouse,
             button("minus.rectangle", "One screen less", #selector(lessTapped)), count,
             button("plus.rectangle", "One more screen", #selector(moreTapped)),
-            gear, help, exit,
+            layouts, gear, help, exit,
         ])
         stack.orientation = .horizontal
         stack.spacing = 6
@@ -552,6 +653,7 @@ final class WorkspaceControls: NSPanel {
         refreshShape()
         follow.selectedSegment = w.view.follow.rawValue
         pin.accent = w.view.anyPinned ? .systemOrange : nil
+        curvedButton.accent = w.view.curved ? .systemBlue : nil
         mouse.accent = w.mouseFollowsGaze ? .systemBlue : nil
         count.stringValue = "\(w.screenCount)"
     }
@@ -563,6 +665,75 @@ final class WorkspaceControls: NSPanel {
         setFrameOrigin(NSPoint(x: v.midX - frame.width / 2, y: v.maxY - frame.height - 8))
         orderFrontRegardless()
     }
+
+    private func rebuildLayoutsMenu() {
+        let m = NSMenu()
+        m.addItem(withTitle: "Layouts", action: nil, keyEquivalent: "")       // pull-down title
+        let current = UserDefaults.standard.string(forKey: "workspaceLayout")
+        func add(_ l: WorkspaceLayout) {
+            let i = NSMenuItem(title: l.name, action: #selector(layoutChosen(_:)), keyEquivalent: "")
+            i.target = self
+            i.representedObject = try? JSONEncoder().encode(l)
+            i.state = l.name == current ? .on : .off
+            m.addItem(i)
+        }
+        WorkspaceLayout.builtIn.forEach(add)
+        let saved = WorkspaceLayout.saved
+        if !saved.isEmpty { m.addItem(.separator()); saved.forEach(add) }
+        m.addItem(.separator())
+        let save = NSMenuItem(title: "Save Current Layout…", action: #selector(saveLayout), keyEquivalent: "")
+        save.target = self
+        m.addItem(save)
+        if !saved.isEmpty {
+            let del = NSMenuItem(title: "Delete Saved Layout", action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            for l in saved {
+                let i = NSMenuItem(title: l.name, action: #selector(deleteLayout(_:)), keyEquivalent: "")
+                i.target = self
+                i.representedObject = l.name
+                sub.addItem(i)
+            }
+            del.submenu = sub
+            m.addItem(del)
+        }
+        layouts.menu = m
+    }
+
+    @objc private func layoutChosen(_ item: NSMenuItem) {
+        guard let data = item.representedObject as? Data, let l = try? JSONDecoder().decode(WorkspaceLayout.self, from: data) else { return }
+        workspace?.apply(l)
+        rebuildLayoutsMenu()
+    }
+
+    @objc private func saveLayout() {
+        guard let w = workspace else { return }
+        let a = NSAlert()
+        a.messageText = "Save this layout"
+        a.informativeText = "Saves the number of screens, their shapes, distance, size and head tracking."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.placeholderString = "Name, e.g. Writing"
+        a.accessoryView = field
+        a.addButton(withTitle: "Save")
+        a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = field
+        NSApp.activate(ignoringOtherApps: true)
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let name = field.stringValue.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        WorkspaceLayout.save(w.currentLayout(named: name))
+        UserDefaults.standard.set(name, forKey: "workspaceLayout")
+        w.view.flash("Saved layout “\(name)”")
+        rebuildLayoutsMenu()
+    }
+
+    @objc private func deleteLayout(_ item: NSMenuItem) {
+        guard let name = item.representedObject as? String else { return }
+        WorkspaceLayout.delete(name)
+        workspace?.view.flash("Deleted layout “\(name)”")
+        rebuildLayoutsMenu()
+    }
+
+    @objc private func curvedTapped() { workspace?.toggleCurved() }
 
     @objc private func recenterTapped() { workspace?.recenter() }
     @objc private func closerTapped() { workspace?.closer() }

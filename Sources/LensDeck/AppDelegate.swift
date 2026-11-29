@@ -29,6 +29,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var vrMode: VRMode? { didSet { applyVR() } }
 
     private var currentURL: URL?
+    /// Subtitles, remembered position and end-of-movie for the movie playing.
+    private var movieSession: MovieSession!
+    /// Where to continue the movie being opened (seconds), applied once it's ready.
+    private var resumeAt: Double?
+    private var resumedRecently = false
+    /// Theater mode: normal and 3D movies on a screen inside a cinema room (C).
+    private var theaterOn = Settings.theater
+    /// The next episode about to start (Esc cancels).
+    private var upNext: URL?
+    /// Playlist panel (L): the folder's movies and the highlighted row; nil = closed.
+    private var playlist: (items: [URL], selected: Int)?
     private var pendingURL: URL?
     private var didGuessMode = false
     /// Where the window should go once the current full-screen exit finishes.
@@ -73,7 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private let helpText = "Space play/pause · ←/→ 10s · ↑/↓ 1min · M format · V 360/180 · R recenter · −/= zoom · S swap eyes · [ ] depth\n⌘↑/⌘↓ volume (to 200%) · ⌥⌘↓ mute · Drag move · scroll zoom · double-click/0 reset · F full screen · D next screen · B browse YouTube · 3 glasses 2D/3D · O open · Esc/Q ×3 quit"
+    private let helpText = "Space play/pause · ←/→ 10s · ↑/↓ 1min · N/P next/previous · L playlist · T subtitles (Z/X timing) · C theater · M format · V 360/180 · R recenter · −/= zoom · S swap eyes · [ ] depth\n⌘↑/⌘↓ volume (to 200%) · ⌥⌘↓ mute · Drag move · scroll zoom · double-click/0 reset · F full screen · D next screen · B browse YouTube · 3 glasses 2D/3D · O open · Esc/Q ×3 quit"
 
     // MARK: Launch
 
@@ -115,6 +126,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         stereoView.onDoubleClick = { [weak self] in self?.resetView() }
+
+        movieSession = MovieSession(player: player, view: stereoView)
+        movieSession.onFinished = { [weak self] in self?.movieFinished() }
+        stereoView.subtitleScale = CGFloat(Settings.subtitleSize)
+        headTracker.gestures.onNod = { [weak self] in self?.nodded() }
+        headTracker.gestures.onDoubleTurn = { [weak self] side in self?.doubleTurned(side) }
 
         vrView = VRView(player: player)
         vrView.headTracker = headTracker
@@ -222,6 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         workspace?.stop()     // remove the virtual screens (their windows go back to the Mac's screen)
         remuxer?.cancel()
         fetcher?.cancel()
+        movieSession?.save()
         headTracker.stop()
     }
 
@@ -389,6 +407,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         UserDefaults.standard.set(Array(([url.path] + recent).prefix(8)), forKey: "recentMovies")
         remuxer?.cancel()
         remuxer = nil
+        movieSession.save()
+        closePlaylist()
+        upNext = nil
+        resumeAt = Settings.resume ? PlaybackMemory.position(url) : nil
         forcedVR = vr
         forcedStereo = stereo
         displayName = name
@@ -436,11 +458,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             DispatchQueue.main.async { self?.videoSizeChanged(size) }
         }
         statusObs = item.observe(\.status, options: [.new]) { [weak self] item, _ in
-            guard item.status == .failed else { return }
             DispatchQueue.main.async {
-                self?.stereoView.flash("Can't play this file.\n\(item.error?.localizedDescription ?? "")", duration: 8)
+                guard let self else { return }
+                if item.status == .readyToPlay, let t = self.resumeAt {
+                    self.resumeAt = nil
+                    self.player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                    self.resumedRecently = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                        self.stereoView.flash("Continuing at \(self.timeString(at: t))\n⌫ to start from the beginning", duration: 4)
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 30) { self.resumedRecently = false }
+                }
+                if item.status == .failed {
+                    self.stereoView.flash("Can't play this file.\n\(item.error?.localizedDescription ?? "")", duration: 8)
+                }
             }
         }
+        movieSession.begin(original: currentURL ?? url, item: item)
 
         AudioBoost.attach(to: item)
         player.replaceCurrentItem(with: item)
@@ -461,7 +495,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             } else {
                 vrMode = nil
                 stereoView.mode = forcedStereo ?? StereoMode.guess(fileName: name, size: size)
-                stereoView.flash("\(name)\n\(stereoView.mode.rawValue) · \(Int(size.width))×\(Int(size.height)) · press M to change", duration: 4)
+                if theaterOn { applyTheater() }
+                stereoView.flash("\(name)\n\(stereoView.mode.rawValue) · \(Int(size.width))×\(Int(size.height)) · M format · C theater", duration: 4)
             }
             switchGlassesTo3DIfNeeded()
         }
@@ -896,6 +931,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         vrView.swapEyes = Settings.swapEyes
         vrView.fieldOfView = CGFloat(Settings.vrFieldOfView)
         browser?.ipdMillimeters = Settings.ipd
+        stereoView.subtitleScale = CGFloat(Settings.subtitleSize)
+        if Settings.otherGlasses { headTracker.start() }
+        if Settings.theater != theaterOn { setTheater(Settings.theater, announce: false) }
         workspace?.reloadSettings()
         if homeVisible { refreshHome() }
     }
@@ -990,6 +1028,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             stereoView.showProgress(fraction(), sticky: false)
         } else {
             player.pause()
+            movieSession.save()
             stereoView.flash("❚❚  \(timeString())", duration: 3)
             stereoView.showProgress(fraction(), sticky: true)   // stays until you press play
         }
@@ -1057,6 +1096,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             case 47: w.bigger()                                      // .
             case 43: w.smaller()                                     // ,
             case 1: w.cycleSteadiness()                              // S
+            case 8: w.toggleCurved()                                 // C
+            case 123: w.switchScreen(toRight: false)                 // ←
+            case 124: w.switchScreen(toRight: true)                  // →
             default: return false
             }
             return true
@@ -1089,6 +1131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         if browsing { return false }                                  // typing goes to the web page
+        if playlist != nil { return playlistKey(event) }
 
         switch event.keyCode {
         case 49:  togglePlay(); return true           // space
@@ -1096,7 +1139,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case 124: seek(by: 10); return true           // →
         case 125: seek(by: -60); return true          // ↓
         case 126: seek(by: 60); return true           // ↑
-        case 53:  quitKeyPressed("Esc"); return true   // esc ×3 quits
+        case 53:                                       // esc ×3 quits (first one cancels the next episode)
+            if upNext != nil { upNext = nil; stereoView.flash("Staying here", duration: 1.5); return true }
+            quitKeyPressed("Esc"); return true
         case 33:  changeDepth(by: -1); return true    // [  (physical key, works on any layout)
         case 30:  changeDepth(by: 1); return true     // ]
         case 42:  changeDepth(by: -Int(stereoView.depthShift / 3)); return true   // \  reset
@@ -1107,7 +1152,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         switch event.charactersIgnoringModifiers?.lowercased() {
         case "m":
-            if vrMode != nil { vrMode = nil } else { stereoView.mode = stereoView.mode.next }
+            if isTheater { stereoView.mode = stereoView.mode.next; applyTheater() }
+            else if vrMode != nil { vrMode = nil } else { stereoView.mode = stereoView.mode.next }
             stereoView.flash("Format: \(stereoView.mode.rawValue)")
             switchGlassesTo3DIfNeeded()
         case "v": cycleVR()
@@ -1126,11 +1172,140 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case "]": changeDepth(by: 1)
         case "\\": changeDepth(by: -Int(stereoView.depthShift / 3))
         case "o": openDocument(nil)
+        case "n": playNeighbor(1)
+        case "p": playNeighbor(-1)
+        case "l": openPlaylist()
+        case "t": if player.currentItem != nil { stereoView.flash(movieSession.cycle(), duration: 3) }
+        case "z": if movieSession.hasSubtitles { stereoView.flash(movieSession.shift(by: -0.25), duration: 2) }
+        case "x": if movieSession.hasSubtitles { stereoView.flash(movieSession.shift(by: 0.25), duration: 2) }
+        case "c": toggleTheater()
+        case "\u{7f}":                                  // ⌫: start over (right after continuing)
+            guard player.currentItem != nil else { return false }
+            player.seek(to: .zero)
+            resumedRecently = false
+            stereoView.flash("From the beginning", duration: 1.5)
         case "h", "?": stereoView.flash(helpText, duration: 5)
         case "q": quitKeyPressed("Q")                  // q ×3 quits
         default: return false
         }
         return true
+    }
+
+    // MARK: Theater
+
+    private var isTheater: Bool { vrMode?.projection == .theater }
+
+    private func toggleTheater() { setTheater(!theaterOn, announce: true) }
+
+    private func setTheater(_ on: Bool, announce: Bool) {
+        theaterOn = on
+        Settings.theater = on
+        guard player.currentItem != nil, vrMode == nil || isTheater else {
+            if announce { stereoView.flash(on ? "Theater mode on (for normal and 3D movies)" : "Theater mode off", duration: 2) }
+            return
+        }
+        if on { applyTheater() } else { vrMode = nil }
+        if announce { stereoView.flash(on ? "Theater mode · C to leave" : "Theater mode off", duration: 2) }
+        switchGlassesTo3DIfNeeded()
+    }
+
+    /// Show the current (non-360) movie in the cinema room, in its current 3D format.
+    private func applyTheater() {
+        vrView.screenAspect = stereoView.mode.eyeAspect(for: stereoView.videoSize)
+        vrMode = VRMode.theater(stereoView.mode)
+    }
+
+    // MARK: Playlist, next episode, gestures
+
+    /// N / P: next or previous movie in the same folder.
+    private func playNeighbor(_ offset: Int) {
+        guard let url = currentURL else { return }
+        guard let other = Playlist.neighbor(of: url, offset: offset) else {
+            stereoView.flash(offset > 0 ? "This is the last movie in the folder" : "This is the first movie in the folder", duration: 2)
+            return
+        }
+        open(other)
+    }
+
+    private func movieFinished() {
+        guard Settings.autoPlayNext, let url = currentURL, let next = Playlist.neighbor(of: url, offset: 1) else { return }
+        stereoView.flash("Up next: \(next.deletingPathExtension().lastPathComponent)\nStarting in 5 seconds · Esc to stay", duration: 5)
+        upNext = next
+        let started = url
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self, self.upNext == next, self.currentURL == started, !self.homeVisible, !self.browsing else { return }
+            self.upNext = nil
+            self.open(next)
+        }
+    }
+
+    private func openPlaylist() {
+        guard let url = currentURL else { stereoView.flash("Open a movie first", duration: 2); return }
+        let items = Playlist.folder(of: url)
+        let i = items.firstIndex { $0.standardizedFileURL == url.standardizedFileURL } ?? 0
+        playlist = (items, i)
+        drawPlaylist()
+    }
+
+    private func closePlaylist() {
+        playlist = nil
+        stereoView?.showList(nil)
+    }
+
+    private func drawPlaylist() {
+        guard let pl = playlist else { return }
+        let text = NSMutableAttributedString()
+        let title: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 26, weight: .bold), .foregroundColor: NSColor.white]
+        let dim: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 17), .foregroundColor: NSColor.white.withAlphaComponent(0.55)]
+        let folder = pl.items.first?.deletingLastPathComponent().lastPathComponent ?? ""
+        text.append(NSAttributedString(string: "  \(folder)\n", attributes: title))
+        text.append(NSAttributedString(string: "  ↑ ↓ choose · Return play · Esc close\n\n", attributes: dim))
+        let visible = 11
+        let start = max(0, min(pl.selected - visible / 2, pl.items.count - visible))
+        for (n, url) in pl.items.enumerated().dropFirst(start).prefix(visible) {
+            let isSel = n == pl.selected, isNow = url.standardizedFileURL == currentURL?.standardizedFileURL
+            var line = (isSel ? "  ▶︎ " : "     ") + url.deletingPathExtension().lastPathComponent
+            if let p = PlaybackMemory.progress(url) { line += "   \(Int(p * 100))%" }
+            if isNow { line += "   · playing" }
+            text.append(NSAttributedString(string: line + "\n", attributes: [
+                .font: NSFont.systemFont(ofSize: 21, weight: isSel ? .bold : .regular),
+                .foregroundColor: isSel ? NSColor(calibratedRed: 0.55, green: 0.88, blue: 1, alpha: 1) : NSColor.white,
+            ]))
+        }
+        if pl.items.count > visible { text.append(NSAttributedString(string: "\n  \(pl.selected + 1) of \(pl.items.count)", attributes: dim)) }
+        stereoView.showList(text)
+    }
+
+    private func playlistKey(_ event: NSEvent) -> Bool {
+        guard var pl = playlist else { return false }
+        switch event.keyCode {
+        case 125: pl.selected = min(pl.selected + 1, pl.items.count - 1)
+        case 126: pl.selected = max(pl.selected - 1, 0)
+        case 36, 76:
+            let url = pl.items[pl.selected]
+            closePlaylist()
+            if url.standardizedFileURL != currentURL?.standardizedFileURL { open(url) }
+            return true
+        case 53, 37: closePlaylist(); return true           // Esc or L
+        default: return true
+        }
+        playlist = pl
+        drawPlaylist()
+        return true
+    }
+
+    /// Nod: play / pause the movie, or the YouTube video in VR.
+    private func nodded() {
+        guard Settings.nodToPause, NSApp.isActive || xrActive else { return }
+        if browsing, xrActive { browser?.youTubeTogglePlay(); return }
+        guard workspace == nil, !homeVisible, !browsing, player.currentItem != nil else { return }
+        togglePlay()
+    }
+
+    /// Double head-turn: in the Virtual Desktop, bring the next screen on that side in front of you.
+    private func doubleTurned(_ side: HeadGestures.Side) {
+        guard Settings.turnToSwitch, let w = workspace else { return }
+        w.switchScreen(toRight: side == .right)
     }
 
     // MARK: Menu

@@ -40,18 +40,26 @@ Launch blockers: without these a stranger can't install, understand or trust the
 - [x] Unit tests: stereo format guessing, 360/180 guessing, head-filter steadiness, YouTube link parsing
 - [x] Find yt-dlp / ffmpeg anywhere on PATH (not only Homebrew's folders)
 
-## v1.1 — next
+## v1.1 — done
 
+- [x] Subtitles drawn in both eyes (.srt, MKV, MP4)
+- [x] Continue where you stopped, next episode, playlist of the folder
+- [x] Theater mode: a cinema room for movies and YouTube's cinema screen
+- [x] Virtual Desktop: curved screens and saved layouts
+- [x] Head gestures: nod to pause, double head-turn to switch screens
+- [x] Other glasses (experimental): XREAL Air family, VITURE Pro 2, Rokid — needs testing on real hardware
+
+## v1.2 — next
+
+- iPhone spatial video (MV-HEVC) in 3D
 - Signed and notarized build (needs an Apple Developer account) so it opens without the
   right-click → Open step, plus a `.dmg`
-- Homebrew cask (`brew install --cask sbs-player`)
-- Subtitles drawn in both eyes
-- Playlist / folder view for movies
-- Other glasses: XREAL, VITURE, Rokid (display works today; head tracking needs each one's protocol)
+- Homebrew cask (`brew install --cask lensdeck`)
+- VITURE One / Pro (older models) once their protocol is documented
 
 ## Later
 
-- iPhone / Vision Pro spatial video (MV-HEVC)
-- Virtual Desktop: curved screens, per-screen distance, saved layouts
+- 2D → 3D conversion with an on-device depth model
+- Virtual Desktop: per-screen distance
 - Hand-off: open a YouTube link from the phone in the app
 - Translations

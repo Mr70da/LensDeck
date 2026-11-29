@@ -35,8 +35,9 @@ monitor". LensDeck makes them shine:
 <td width="50%" valign="top">
 
 ### 🎬 A 3D cinema in your pocket
-Side‑by‑side and top‑bottom 3D movies in **true 3D**, full screen, 1920×1080 per eye. The glasses
-switch to 3D by themselves. MP4, MKV, MOV, WebM, AVI, TS.
+Side‑by‑side and top‑bottom 3D movies in **true 3D**, full screen, 1920×1080 per eye — or in
+**theater mode**, on a big screen inside a dark cinema room lit by the movie. The glasses switch to 3D by
+themselves. MP4, MKV, MOV, WebM, AVI, TS.
 
 </td>
 <td width="50%" valign="top">
@@ -59,8 +60,9 @@ glasses' motion sensor. Or drag with the mouse.
 <td valign="top">
 
 ### 🖥 Floating work screens
-Up to **3 virtual monitors** that macOS treats as real displays, floating in front of you. Turn your
-head to switch screens, pin one to your view, make them ultrawide — and work in any app.
+Up to **3 virtual monitors** that macOS treats as real displays, **curved** around you. Turn your
+head to switch screens, pin one to your view, make them ultrawide, save **layouts** like "Coding" or
+"Movie night" — and work in any app.
 
 </td>
 </tr>
@@ -77,6 +79,23 @@ Mouse and keyboard become the hand controllers.
 ### 🔊 Loud, clear sound
 Volume up to **200%** like VLC, softly limited instead of crackling — and the sound stays on the
 glasses when they switch to 3D.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🍿 Made for binge‑watching
+Movies **continue where you stopped**, the **next episode** starts by itself, a **playlist** of the
+folder is one key away, and **subtitles** (.srt or inside MKV, Arabic too) float in both eyes at the
+right 3D depth.
+
+</td>
+<td valign="top">
+
+### 🕶 Head gestures & more glasses
+**Nod** to pause, **turn your head twice** to bring the next screen in front. Head tracking for
+**XREAL Air**, **VITURE Pro 2** and **Rokid** too (experimental).
 
 </td>
 </tr>
@@ -106,8 +125,10 @@ Optional, for YouTube downloads and MKV files: `brew install yt-dlp ffmpeg`.
 ## Requirements
 
 - A Mac with macOS 13 Ventura or newer (Apple silicon or Intel)
-- **RayNeo Air** glasses (made for the Air 4 Pro; other Air models should work). Other USB-C
-  glasses work as a 3D screen, but without head tracking and the automatic 2D/3D switch.
+- **RayNeo Air** glasses (made for the Air 4 Pro; other Air models should work).
+  **XREAL Air / Air 2 / Air 2 Pro / Air 2 Ultra**, **VITURE Pro 2** and **Rokid** get head tracking too
+  (experimental — see [Other glasses](#other-glasses-and-head-gestures)). Any other USB-C glasses work as a
+  3D screen, without head tracking.
 - A USB-C port or cable that carries video (Thunderbolt/USB4 ports on Macs do)
 - Optional: [Homebrew](https://brew.sh) with `yt-dlp` (YouTube) and `ffmpeg` (MKV and other formats)
 
@@ -157,9 +178,25 @@ If it looks wrong, press **M** to try the next format.
 | M | Format: Half SBS → Full SBS → Half TB → Full TB → 2D |
 | [ ] \ | 3D depth closer / farther / normal |
 | S | Swap eyes (if the depth looks inside-out) |
+| N · P · L | Next · previous movie in the folder · playlist |
+| T · Z / X | Subtitles on/next/off · earlier / later |
+| C | Theater mode (cinema room) |
+| ⌫ | Start from the beginning (right after continuing) |
 | Drag · scroll · 0 | Move · zoom · reset the picture |
 | 3 · F · D | Glasses 2D/3D · full screen · next screen |
 | Esc ×3 or Q ×3 | Quit (three presses, so a stray key doesn't end your movie) |
+
+**Continue watching:** movies start again where you stopped (the home screen shows how far you got),
+and at the end the next file in the same folder starts after 5 seconds (Esc to stay). Both can be
+turned off in Settings › Movies.
+
+**Subtitles:** put an `.srt` file next to the movie with the same name (`Movie.srt`, `Movie.en.srt`,
+`Movie.ar.srt`…), or use subtitles inside MKV and MP4 files. They are drawn in both eyes, a little in
+front of the picture so they're easy to read in 3D. **T** switches track, **Z / X** fix timing, and
+Settings › Movies changes their size.
+
+**Theater mode (C):** the movie plays on a big screen in a dark cinema room, with seats in front of you
+and walls lit by the picture. 3D movies stay 3D on the screen. Turn your head to look around the room.
 
 MKV, WebM, AVI and TS files are repackaged to MP4 the first time you open them (no quality loss
 for H.264/HEVC; DTS/TrueHD/FLAC/Opus audio becomes AAC). The last 3 are kept in
@@ -192,7 +229,8 @@ with the mouse and click. It hides itself after 3 seconds while the video plays.
 |---|---|
 | Move the mouse · click | Show the control bar · press a button |
 | Drag | Look around (360°/180°) without turning your head · double-click resets |
-| C | Quality menu |
+| Q · C | Quality menu · theater mode (cinema room around the screen) |
+| Nod | Play / pause |
 | Space / K or click | Play / pause |
 | ← → (J L) · ↓ ↑ | 10 seconds · 1 minute |
 | V | Layout: 360° (flat map, cubemap, 2D/3D), 180° (2D, 3D side-by-side, 3D top-bottom), cinema screen 2D / 3D |
@@ -236,11 +274,29 @@ A control bar at the top of screen 1 has everything, and these shortcuts work in
 | ⌃⌥T | Head tracking: look around → left/right only → up/down only → fixed |
 | ⌃⌥P | Pin the screen you look at to your view |
 | ⌃⌥M · ⌃⌥G | Mouse to the screen you look at · mouse follows your eyes on/off |
+| ⌃⌥← / ⌃⌥→ | Bring the next screen in front (or turn your head quickly twice to that side) |
+| ⌃⌥C | Curved / flat screens |
 | ⌃⌥Q | Leave |
+
+**Layouts:** the control bar's *Layouts* menu sets everything at once — *Coding* (3 curved screens, the
+middle one 1440p, left/right head tracking), *Movie night* (one huge screen far away), *Ultrawide
+focus* (one 3440×1440 screen), *Laptop + 2* — and *Save Current Layout…* keeps your own.
 
 **Tip for work:** choose *Left/right only* and *Steady*. Screens stay at eye level, don't shake,
 and looking down at the keyboard doesn't move them. The settings (⚙︎) also let you give each
 screen any shape — ultrawide 21:9, super-wide 32:9, portrait or your own size.
+
+### Other glasses and head gestures
+**Head gestures** (Settings › Glasses): a quick **nod** — down and back up — pauses or plays a movie or
+YouTube in VR; a quick **double head-turn** to one side brings the next screen in front in the Virtual
+Desktop. Normal looking around is far too slow to trigger them.
+
+**Other glasses (experimental):** LensDeck also reads the motion sensor of **XREAL Air, Air 2, Air 2 Pro
+and Air 2 Ultra** (and switches them to 3D by itself), **VITURE Pro 2** and **Rokid Air / Max**. This
+is built from the glasses' public protocol documentation and hasn't been tested on every model yet —
+if turning your head moves the picture the wrong way, use **Reverse left / right** or **Reverse up /
+down** in Settings › Glasses, and please [open an issue](https://github.com/Mr70da/LensDeck/issues)
+with your model. Older VITURE models (One, Pro) aren't supported yet.
 
 ### Volume
 ⌘↑ / ⌘↓ change the volume up to **200%** (⌥⌘↓ mutes). Boosted sound is softly limited instead of

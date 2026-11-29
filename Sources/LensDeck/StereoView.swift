@@ -38,6 +38,14 @@ final class StereoView: NSView {
     private let videoLayers: [AVPlayerLayer]
     private let huds = [CATextLayer(), CATextLayer()]
     private var hudHide: DispatchWorkItem?
+    private let subs = [CATextLayer(), CATextLayer()]    // subtitles, one per eye
+    private let lists = [CATextLayer(), CATextLayer()]   // playlist panel, one per eye
+    /// Current subtitle line(s), nil = none.
+    var subtitle: String? { didSet { if subtitle != oldValue { updateSubtitle() } } }
+    /// Subtitle size, 1 = normal (about 5% of the picture's height).
+    var subtitleScale: CGFloat = 1 { didSet { relayout() } }
+    /// How far in front of the picture the subtitles float, in pixels of disparity per eye.
+    static let subtitlePop: CGFloat = 4
     private let bars = [CALayer(), CALayer()]       // progress track, one per eye
     private let barFills = [CALayer(), CALayer()]
     private var barFraction: CGFloat = 0
@@ -77,8 +85,25 @@ final class StereoView: NSView {
             fill.backgroundColor = NSColor.white.withAlphaComponent(0.9).cgColor
             bar.addSublayer(fill)
 
+            let sub = subs[i]
+            sub.alignmentMode = .center
+            sub.isWrapped = true
+            sub.isHidden = true
+            sub.shadowColor = NSColor.black.cgColor     // a soft black outline keeps text readable on any picture
+            sub.shadowOpacity = 1
+            sub.shadowRadius = 3
+            sub.shadowOffset = .zero
+
+            let list = lists[i]
+            list.isWrapped = true
+            list.isHidden = true
+            list.backgroundColor = NSColor(calibratedRed: 0.08, green: 0.09, blue: 0.13, alpha: 0.92).cgColor
+            list.cornerRadius = 16
+
             clip.addSublayer(video)
             eye.addSublayer(clip)
+            eye.addSublayer(sub)
+            eye.addSublayer(list)
             eye.addSublayer(bar)
             eye.addSublayer(hud)
             root.addSublayer(eye)
@@ -98,7 +123,7 @@ final class StereoView: NSView {
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         let scale = window?.backingScaleFactor ?? 1
-        huds.forEach { $0.contentsScale = scale }
+        (huds + subs + lists).forEach { $0.contentsScale = scale }
     }
 
     func relayout() {
@@ -141,6 +166,27 @@ final class StereoView: NSView {
                 videoLayers[i].frame = CGRect(x: 0, y: 0, width: W, height: H)
             }
 
+            // Subtitles: bottom of the picture (of the eye in 360°), a little in front of it.
+            let area = vrActive ? CGRect(x: eyeW * 0.15, y: b.height * 0.12, width: eyeW * 0.7, height: b.height * 0.7)
+                                : clips[i].frame
+            let fontSize = max(16, min(area.height, b.height) * 0.05 * subtitleScale)
+            if let text = subtitle {
+                subs[i].string = NSAttributedString(string: text, attributes: [
+                    .font: NSFont.systemFont(ofSize: fontSize, weight: .semibold), .foregroundColor: NSColor.white,
+                    .paragraphStyle: { let p = NSMutableParagraphStyle(); p.alignment = .center; p.baseWritingDirection = .natural; return p }(),
+                ])
+                let w = min(area.width * 0.9, eyeW - 20)
+                let h = (text as NSString).boundingRect(with: NSSize(width: w, height: 2000), options: [.usesLineFragmentOrigin],
+                                                        attributes: [.font: NSFont.systemFont(ofSize: fontSize, weight: .semibold)]).height + 8
+                let pop = eyeCount == 2 ? (i == 0 ? Self.subtitlePop : -Self.subtitlePop) : 0
+                let y = max(area.minY + area.height * 0.05, 8)
+                subs[i].frame = CGRect(x: area.midX - w / 2 + pop, y: y, width: w, height: ceil(h))
+            }
+
+            // Playlist panel, centered, same place in both eyes.
+            let listW = min(eyeW * 0.6, 900), listH = min(b.height * 0.75, 640)
+            lists[i].frame = CGRect(x: (eyeW - listW) / 2, y: (b.height - listH) / 2, width: listW, height: listH)
+
             let hudW = min(eyeW - 40, 1000)
             let hudH = StereoView.textHeight(huds[i].string as? String ?? "", width: hudW - 24) + 20
             huds[i].frame = CGRect(x: (eyeW - hudW) / 2, y: 64, width: hudW, height: hudH)
@@ -150,6 +196,20 @@ final class StereoView: NSView {
             bars[i].frame = CGRect(x: (eyeW - barW) / 2, y: 40, width: barW, height: 6)
             barFills[i].frame = CGRect(x: 0, y: 0, width: barW * barFraction, height: 6)
         }
+    }
+
+    private func updateSubtitle() {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        subs.forEach { $0.isHidden = subtitle == nil }
+        CATransaction.commit()
+        relayout()
+    }
+
+    /// Shows (or with nil hides) the playlist panel in both eyes.
+    func showList(_ text: NSAttributedString?) {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        for l in lists { l.string = text; l.isHidden = text == nil }
+        CATransaction.commit()
     }
 
     /// Show the timeline at `fraction` (0...1). `sticky` keeps it up (while paused); otherwise it fades after a moment.

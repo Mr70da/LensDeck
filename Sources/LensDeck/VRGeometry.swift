@@ -6,6 +6,7 @@ enum VRProjection {
     case equirect360   // classic 2:1 panorama
     case equirect180   // VR180: front hemisphere only
     case eac           // YouTube's equi-angular cubemap (3x2: left front right / bottom back top, rotated)
+    case theater       // a normal (or 3D) movie on a big screen inside a cinema room (built by VRView)
 }
 
 /// Which part of the frame one eye uses.
@@ -62,6 +63,8 @@ enum VRGeometry {
                 let dir = SIMD3(cos(lat) * sin(lon), sin(lat), -cos(lat) * cos(lon))
                 return (dir, SIMD2(s, t))
             }
+        case .theater:
+            break
         case .eac:
             // Each face: center, image-right axis, image-down axis, and its cell in the 3x2 grid.
             // Top row is upright; the bottom row is one continuous strip turned on its side.

@@ -97,7 +97,8 @@ final class HomeView: NSView {
                 if thumbnails[url] == nil { loadThumbnail(url) }
                 return c
             }
-            content.addArrangedSubview(section("Recent", row(cards, spacing: 12)))
+            let started = recent.prefix(5).contains { PlaybackMemory.progress($0) != nil }
+            content.addArrangedSubview(section(started ? "Continue Watching" : "Recent", row(cards, spacing: 12)))
         } else {
             let hint = NSTextField(labelWithString: "Drop a movie here to play it")
             hint.font = .systemFont(ofSize: 14, weight: .medium)
@@ -384,6 +385,29 @@ private final class RecentCard: HomeButton {
         t.textColor = .white
         t.lineBreakMode = .byTruncatingMiddle
         for v in [imageView, t] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        // How far you got (the movie continues from there).
+        if let p = PlaybackMemory.progress(url) {
+            let track = NSView(), fill = NSView()
+            track.wantsLayer = true; fill.wantsLayer = true
+            track.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.25).cgColor
+            track.layer?.cornerRadius = 2
+            fill.layer?.backgroundColor = NSColor.systemRed.cgColor
+            fill.layer?.cornerRadius = 2
+            track.translatesAutoresizingMaskIntoConstraints = false
+            fill.translatesAutoresizingMaskIntoConstraints = false
+            imageView.addSubview(track)
+            track.addSubview(fill)
+            NSLayoutConstraint.activate([
+                track.leadingAnchor.constraint(equalTo: imageView.leadingAnchor, constant: 6),
+                track.trailingAnchor.constraint(equalTo: imageView.trailingAnchor, constant: -6),
+                track.bottomAnchor.constraint(equalTo: imageView.bottomAnchor, constant: -6),
+                track.heightAnchor.constraint(equalToConstant: 4),
+                fill.leadingAnchor.constraint(equalTo: track.leadingAnchor),
+                fill.topAnchor.constraint(equalTo: track.topAnchor), fill.bottomAnchor.constraint(equalTo: track.bottomAnchor),
+                fill.widthAnchor.constraint(equalTo: track.widthAnchor, multiplier: CGFloat(max(0.03, min(p, 1)))),
+            ])
+            toolTip = "\(url.path)\nContinue from \(Int(p * 100))%"
+        }
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: 172), heightAnchor.constraint(equalToConstant: 134),
             imageView.topAnchor.constraint(equalTo: topAnchor, constant: 8),

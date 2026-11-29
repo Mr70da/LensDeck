@@ -79,11 +79,69 @@ enum Settings {
         set { d.set(min(max(newValue, 0.4), 2.5), forKey: "workspaceScale") }
     }
 
+    // Movies
+    static var subtitlesOn: Bool {
+        get { d.object(forKey: "subtitlesOn") as? Bool ?? true }
+        set { d.set(newValue, forKey: "subtitlesOn") }
+    }
+    static var subtitleSize: Double {
+        get { let v = d.double(forKey: "subtitleSize"); return v == 0 ? 1 : v }
+        set { d.set(min(max(newValue, 0.5), 2), forKey: "subtitleSize") }
+    }
+    /// Continue movies where you stopped.
+    static var resume: Bool {
+        get { d.object(forKey: "resume") as? Bool ?? true }
+        set { d.set(newValue, forKey: "resume") }
+    }
+    /// At the end of a movie, play the next one in its folder (episodes).
+    static var autoPlayNext: Bool {
+        get { d.object(forKey: "autoPlayNext") as? Bool ?? true }
+        set { d.set(newValue, forKey: "autoPlayNext") }
+    }
+    /// Movies (and YouTube's cinema screen) in a dark cinema room instead of floating in black.
+    static var theater: Bool {
+        get { d.bool(forKey: "theater") }
+        set { d.set(newValue, forKey: "theater") }
+    }
+
+    // Head gestures
+    static var nodToPause: Bool {
+        get { d.object(forKey: "nodToPause") as? Bool ?? true }
+        set { d.set(newValue, forKey: "nodToPause") }
+    }
+    static var turnToSwitch: Bool {
+        get { d.object(forKey: "turnToSwitch") as? Bool ?? true }
+        set { d.set(newValue, forKey: "turnToSwitch") }
+    }
+
+    // Virtual desktop shape
+    static var curved: Bool {
+        get { d.object(forKey: "workspaceCurved") as? Bool ?? true }
+        set { d.set(newValue, forKey: "workspaceCurved") }
+    }
+
+    // Other glasses (experimental head tracking)
+    static var otherGlasses: Bool {
+        get { d.object(forKey: "otherGlasses") as? Bool ?? true }
+        set { d.set(newValue, forKey: "otherGlasses") }
+    }
+    /// If turning your head moves the picture the wrong way on non-RayNeo glasses.
+    static var invertYaw: Bool {
+        get { d.bool(forKey: "invertYaw") }
+        set { d.set(newValue, forKey: "invertYaw") }
+    }
+    static var invertPitch: Bool {
+        get { d.bool(forKey: "invertPitch") }
+        set { d.set(newValue, forKey: "invertPitch") }
+    }
+
     /// Back to defaults (keeps favorites, recent movies and the learned gyro calibration).
     static func reset() {
         for k in ["volume", "autoGlasses3D", "depthShift", "swapEyes", "vrFieldOfView", "webxrIPD",
                   "workspaceScreens", "workspaceFollow", "workspaceHeadSpeed", "workspaceSteady", "workspaceStopAtEdges",
-                  "workspaceMouseFollows", "workspaceDistance", "workspaceScale", "workspaceResolutions"] {
+                  "workspaceMouseFollows", "workspaceDistance", "workspaceScale", "workspaceResolutions",
+                  "subtitlesOn", "subtitleSize", "resume", "autoPlayNext", "theater", "nodToPause", "turnToSwitch",
+                  "workspaceCurved", "otherGlasses", "invertYaw", "invertPitch"] {
             d.removeObject(forKey: k)
         }
         notify()
@@ -131,7 +189,16 @@ final class SettingsWindowController: NSWindowController {
             f.slider("3D depth", -20...20, { Double(Settings.depthSteps) }, { Settings.depthSteps = Int($0.rounded()) },
                      format: { $0 == 0 ? "normal" : $0 < 0 ? "closer \(Int($0))" : "farther +\(Int($0))" }, step: 1)
             f.check("Swap eyes", "For movies whose depth looks inside-out (right eye first).", { Settings.swapEyes }, { Settings.swapEyes = $0 })
-            f.note("While a movie plays: M changes the format, [ and ] the depth, S swaps eyes.")
+            f.check("Continue where I stopped", "Movies start again from where you left them.", { Settings.resume }, { Settings.resume = $0 })
+            f.check("Play the next episode", "At the end of a movie, play the next one in the same folder.",
+                    { Settings.autoPlayNext }, { Settings.autoPlayNext = $0 })
+            f.check("Theater mode", "Show movies on a big screen inside a dark cinema room (C while playing).",
+                    { Settings.theater }, { Settings.theater = $0 })
+            f.check("Show subtitles", "From .srt files next to the movie or inside it. T changes the track, Z / X fix their timing.",
+                    { Settings.subtitlesOn }, { Settings.subtitlesOn = $0 })
+            f.slider("Subtitle size", 50...200, { Settings.subtitleSize * 100 }, { Settings.subtitleSize = $0 / 100 },
+                     format: { "\(Int($0))%" }, step: 10)
+            f.note("While a movie plays: M format · [ ] depth · S swap eyes · T subtitles · L playlist · N / P next / previous.")
         }
         tab("VR & WebXR", "visionpro") { f in
             f.slider("360° field of view", 30...100, { Settings.vrFieldOfView }, { Settings.vrFieldOfView = $0 },
@@ -153,6 +220,18 @@ final class SettingsWindowController: NSWindowController {
                     { Settings.stopAtEdges }, { Settings.stopAtEdges = $0 })
             f.check("Mouse follows your eyes", "Look at another screen and the pointer jumps there.",
                     { Settings.mouseFollows }, { Settings.mouseFollows = $0 })
+            f.check("Curved screens", "Screens bend around you like a curved monitor, so the edges stay sharp.",
+                    { Settings.curved }, { Settings.curved = $0 })
+        }
+        tab("Glasses", "eyeglasses") { f in
+            f.check("Nod to pause", "A quick nod (down and up) pauses or plays a movie.", { Settings.nodToPause }, { Settings.nodToPause = $0 })
+            f.check("Double head-turn to switch screens", "In the Virtual Desktop, turn your head quickly twice to one side to bring the next screen in front of you.",
+                    { Settings.turnToSwitch }, { Settings.turnToSwitch = $0 })
+            f.check("XREAL, VITURE and Rokid (experimental)", "Head tracking for other glasses. XREAL Air also switches to 3D by itself.",
+                    { Settings.otherGlasses }, { Settings.otherGlasses = $0 })
+            f.check("Reverse left / right", "If turning your head moves the picture the wrong way.", { Settings.invertYaw }, { Settings.invertYaw = $0 })
+            f.check("Reverse up / down", "If looking up moves the picture the wrong way.", { Settings.invertPitch }, { Settings.invertPitch = $0 })
+            f.info("Head tracking", { GlassesRegistry.connectedName.map { "✅  \($0)" } ?? "No supported glasses on USB" })
         }
         tab("Tools", "wrench.and.screwdriver") { f in
             f.status("yt-dlp", { Tools.ytDlp }, need: "for YouTube videos")
@@ -298,6 +377,12 @@ final class Form {
         l.textColor = .secondaryLabelColor
         l.preferredMaxLayoutWidth = 400
         grid.addRow(with: [NSGridCell.emptyContentView, l])
+    }
+
+    func info(_ name: String, _ text: @escaping () -> String) {
+        let l = NSTextField(labelWithString: text())
+        refreshers.append { l.stringValue = text() }
+        grid.addRow(with: [label(name), l])
     }
 
     func status(_ name: String, _ path: @escaping () -> String?, need: String) {

@@ -597,6 +597,12 @@ final class BrowserView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextField
         }
     }
 
+    /// Nod in YouTube VR: play / pause.
+    func youTubeTogglePlay() {
+        guard xrActive else { return }
+        webView.evaluateJavaScript("window.__sbsytvr && __sbsytvr.active && __sbsytvr.togglePlay()", in: xrFrame, in: .page) { _ in }
+    }
+
     /// R in VR: YouTube VR also forgets how far the mouse turned the view.
     func recenterPage() {
         guard xrActive else { return }
@@ -750,8 +756,8 @@ final class BrowserView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextField
     /// Starts the in-page VR viewer on the playing video (see YouTubeVR).
     @objc private func watchInVR() {
         guard currentVideoID != nil else { return }
-        webView.callAsyncJavaScript("return window.__sbsytvr ? await window.__sbsytvr.start() : 'missing'",
-                                    arguments: [:], in: nil, in: .page) { [weak self] result in
+        webView.callAsyncJavaScript("return window.__sbsytvr ? await window.__sbsytvr.start({ theater }) : 'missing'",
+                                    arguments: ["theater": Settings.theater], in: nil, in: .page) { [weak self] result in
             if case .success(let v) = result, (v as? String) == "missing" {
                 self?.webView.reload()   // page opened before the viewer existed
             }

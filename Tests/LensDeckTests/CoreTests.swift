@@ -87,3 +87,106 @@ final class CaptureSizeTests: XCTestCase {
         XCTAssertEqual(DisplayCapture.captureSize(CGSize(width: 3840, height: 2160)), CGSize(width: 3840, height: 2160))
     }
 }
+
+final class SubtitleTests: XCTestCase {
+    func testParsesSRT() {
+        let srt = "\u{feff}1\r\n00:00:01,000 --> 00:00:03,500\r\n<i>Hello</i> there\r\n\r\n2\r\n00:00:04,000 --> 00:00:05,000\r\n{\\an8}Second\r\nline two\r\n"
+        let t = SubtitleTrack.parseSRT(srt, name: "en")
+        XCTAssertEqual(t.cues.count, 2)
+        XCTAssertEqual(t.text(at: 0.5) ?? "none", "none")
+        XCTAssertEqual(t.text(at: 2) ?? "", "Hello there")
+        XCTAssertEqual(t.text(at: 4.5) ?? "", "Second\nline two")
+        XCTAssertNil(t.text(at: 3.8))
+        XCTAssertEqual(SubtitleTrack.time("01:02:03.250") ?? 0, 3723.25, accuracy: 0.001)
+    }
+}
+
+final class LibraryTests: XCTestCase {
+    func testResumeMemory() {
+        let url = URL(fileURLWithPath: "/tmp/lensdeck-test-\(UUID().uuidString).mp4")
+        PlaybackMemory.save(url, seconds: 600, duration: 3600)
+        XCTAssertEqual(PlaybackMemory.position(url) ?? 0, 600, accuracy: 0.01)
+        XCTAssertEqual(PlaybackMemory.progress(url) ?? 0, 600.0 / 3600, accuracy: 0.001)
+        PlaybackMemory.save(url, seconds: 3590, duration: 3600)       // the credits: finished
+        XCTAssertNil(PlaybackMemory.position(url))
+        PlaybackMemory.save(url, seconds: 5, duration: 3600)          // barely started
+        XCTAssertNil(PlaybackMemory.position(url))
+    }
+
+    func testPlaylistOrder() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ld-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for n in ["Show E10.mkv", "Show E2.mp4", "Show E1.mp4", "notes.txt", "Show E2.srt"] {
+            FileManager.default.createFile(atPath: dir.appendingPathComponent(n).path, contents: Data())
+        }
+        XCTAssertEqual(Playlist.folder(of: dir.appendingPathComponent("Show E1.mp4")).map(\.lastPathComponent),
+                       ["Show E1.mp4", "Show E2.mp4", "Show E10.mkv"])
+        XCTAssertEqual(Playlist.neighbor(of: dir.appendingPathComponent("Show E2.mp4"), offset: 1)?.lastPathComponent ?? "", "Show E10.mkv")
+        XCTAssertNil(Playlist.neighbor(of: dir.appendingPathComponent("Show E10.mkv"), offset: 1))
+        XCTAssertEqual(SubtitleTrack.files(for: dir.appendingPathComponent("Show E2.mp4")).count, 1)
+        try? FileManager.default.removeItem(at: dir)
+    }
+}
+
+final class GestureTests: XCTestCase {
+    /// Feeds a rotation-speed curve (rad/s per axis over time) at 500 Hz and counts what fires.
+    private func run(_ rate: (Double) -> SIMD3<Double>, seconds: Double) -> (nods: Int, turns: [HeadGestures.Side]) {
+        let g = HeadGestures()
+        var nods = 0, turns: [HeadGestures.Side] = []
+        g.onNod = { nods += 1 }
+        g.onDoubleTurn = { turns.append($0) }
+        var t = 0.0
+        while t < seconds { g.add(rate: rate(t), dt: 0.002); t += 0.002 }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))   // callbacks are dispatched to main
+        return (nods, turns)
+    }
+
+    func testNod() {
+        // Down at ~170°/s for 0.15 s, then back up.
+        let r = run({ t in SIMD3(t < 0.15 ? -3 : t < 0.3 ? 3 : 0, 0.1, 0) }, seconds: 1)
+        XCTAssertEqual(r.nods, 1)
+        XCTAssertEqual(r.turns.count, 0)
+    }
+
+    func testSlowLookingAroundIsIgnored() {
+        // Looking around a 360° video: up to ~60°/s, smooth.
+        let r = run({ t in SIMD3(0.6 * sin(t * 2), 1.0 * sin(t * 1.3), 0) }, seconds: 10)
+        XCTAssertEqual(r.nods, 0)
+        XCTAssertEqual(r.turns.count, 0)
+    }
+
+    func testDoubleTurnRight() {
+        // Two quick flicks to the right (yaw rate negative) and back.
+        let r = run({ t in
+            let phase = t.truncatingRemainder(dividingBy: 0.4)
+            guard t < 0.8 else { return .zero }
+            return SIMD3(0, phase < 0.12 ? -3.5 : phase < 0.24 ? 3.5 : 0, 0)
+        }, seconds: 1.5)
+        XCTAssertEqual(r.turns, [.right])
+        XCTAssertEqual(r.nods, 0)
+    }
+
+    func testSingleTurnIsIgnored() {
+        let r = run({ t in SIMD3(0, t < 0.12 ? -3.5 : t < 0.24 ? 3.5 : 0, 0) }, seconds: 2)
+        XCTAssertEqual(r.turns.count, 0)
+    }
+}
+
+final class GlassesProtocolTests: XCTestCase {
+    func testCRC32() {
+        XCTAssertEqual(XrealPacket.crc32(Array("123456789".utf8)[...]), 0xCBF43926)
+    }
+
+    func testXrealIMUPacket() {
+        let p = XrealPacket.imu(command: 0x19, data: [1])
+        XCTAssertEqual(Array(p.prefix(1)), [0xAA])
+        XCTAssertEqual(Array(p[5..<9]), [0x04, 0x00, 0x19, 0x01])            // length 4, command, data
+        let crc = XrealPacket.crc32(p[5..<9])
+        XCTAssertEqual(Array(p[1..<5]), [UInt8(crc & 0xFF), UInt8(crc >> 8 & 0xFF), UInt8(crc >> 16 & 0xFF), UInt8(crc >> 24)])
+    }
+
+    func testViturePacketMatchesDocs() {
+        // From viture-v2 PROTOCOL.md: raw IMU at 120 Hz = 10 00 01 03 02 00 04 00 02 02
+        XCTAssertEqual(OtherGlassesSensor.viturePacket(msg: 0x0301, payload: [2, 2]), [0x10, 0x00, 0x01, 0x03, 0x02, 0x00, 0x04, 0x00, 0x02, 0x02])
+    }
+}

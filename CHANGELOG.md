@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.1.0
+
+- **Continue watching:** movies start where you stopped; the home screen shows how far you got.
+- **Next episode and playlist:** the next file in the folder plays at the end (Esc to stay); N / P
+  next / previous; L shows the folder's playlist on the glasses.
+- **Subtitles in both eyes:** .srt files next to the movie, text subtitles inside MKV (taken out while
+  converting) and MP4. Drawn a little in front of the picture; T track, Z / X timing, size in Settings.
+  Arabic and other legacy encodings (Windows-1256) are read correctly.
+- **Theater mode (C):** movies — and YouTube's cinema screen in Watch in VR — on a big screen inside a dark
+  cinema room with seats, lit by the picture's colors. 3D movies stay 3D.
+- **Curved screens** for the Virtual Desktop (⌃⌥C), and **layouts**: Coding, Movie night, Ultrawide focus,
+  Laptop + 2, or save your own.
+- **Head gestures:** nod to play / pause; a quick double head-turn (or ⌃⌥← / ⌃⌥→) brings the next screen in front.
+- **More glasses (experimental):** head tracking for XREAL Air / Air 2 / Air 2 Pro / Air 2 Ultra (plus the
+  automatic 3D switch), VITURE Pro 2 and Rokid. Settings › Glasses has Reverse left/right and up/down.
+- New Settings tab: Glasses. Watch in VR's quality menu moved from C to Q.
+
 ## 1.0.0 — first public release (as LensDeck)
 
 - YouTube: **Watch in VR** plays YouTube's own stream on the glasses right away — 360° around you,

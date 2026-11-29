@@ -121,6 +121,10 @@ final class WorkspaceView: NSView, SCNSceneRendererDelegate {
     }
     /// How far the view may turn (radians, yaw: + = left), so its side edge stops at the last screen's edge.
     private var yawLimits: ClosedRange<Float>?
+    /// Screens bend around you (a cylinder centered on your head) instead of being flat.
+    var curved: Bool = Settings.curved { didSet { if curved != oldValue { layoutPanels(animated: false) } } }
+    /// Extra turn of the whole arc of screens (radians, + = screens move right→left), set by switchScreen.
+    private var worldYaw: Float = 0
 
     var steadiness: Steadiness = Steadiness(rawValue: UserDefaults.standard.object(forKey: "workspaceSteady") as? Int ?? 1) ?? .medium {
         didSet { UserDefaults.standard.set(steadiness.rawValue, forKey: "workspaceSteady") }
@@ -240,11 +244,16 @@ final class WorkspaceView: NSView, SCNSceneRendererDelegate {
         all.forEach { $0.node.removeFromParentNode() }
     }
 
+    /// Half the angle a screen of this width covers seen from your head.
+    private func halfAngle(width: CGFloat) -> Float {
+        curved ? Float(width) / 2 / distance : atan(Float(width) / 2 / distance)
+    }
+
     /// Angle (radians, + = right) of each arc slot: 0 center, 1 right, 2 left, edge to edge with a small gap.
     private func slotAngle(_ i: Int) -> Float {
         func half(_ j: Int) -> Float {
             guard panels.indices.contains(j) else { return 0 }
-            return atan(Float(panelSize(aspect: panels[j].aspect).width) / 2 / distance)
+            return halfAngle(width: panelSize(aspect: panels[j].aspect).width)
         }
         let gap: Float = 2.5 * .pi / 180
         switch i {
@@ -265,6 +274,16 @@ final class WorkspaceView: NSView, SCNSceneRendererDelegate {
             p.plane.height = size.height
             p.framePlane.width = size.width + 0.06
             p.framePlane.height = size.height + 0.06
+            if curved {
+                // A slice of a cylinder around your head: every point of the screen is equally far away.
+                p.node.geometry = Self.curvedPanel(width: size.width, height: size.height, radius: CGFloat(distance),
+                                                   material: p.plane.firstMaterial!)
+                p.frame.geometry = Self.curvedPanel(width: size.width + 0.06, height: size.height + 0.06,
+                                                    radius: CGFloat(distance) + 0.01, material: p.framePlane.firstMaterial!)
+            } else {
+                p.node.geometry = p.plane
+                p.frame.geometry = p.framePlane
+            }
             if p.pinned {
                 p.node.simdTransform = Self.placement(angle: 0, distance: distance)
             } else {
@@ -280,7 +299,7 @@ final class WorkspaceView: NSView, SCNSceneRendererDelegate {
         let halfView: Float = 20 * .pi / 180        // half of the 40° per-eye view
         var left = Float.infinity, right = -Float.infinity   // screen edges, + = right
         for (i, p) in panels.enumerated() where !p.pinned {
-            let half = atan(Float(panelSize(aspect: p.aspect).width) / 2 / distance)
+            let half = halfAngle(width: panelSize(aspect: p.aspect).width)
             left = min(left, slotAngle(i) - half)
             right = max(right, slotAngle(i) + half)
         }
@@ -298,6 +317,45 @@ final class WorkspaceView: NSView, SCNSceneRendererDelegate {
         return x
     }
 
+    /// A cylinder slice facing +z, its middle at the origin and its sides bending toward the viewer
+    /// (who is `radius` in front of it).
+    static func curvedPanel(width: CGFloat, height: CGFloat, radius: CGFloat, material: SCNMaterial) -> SCNGeometry {
+        let cols = 48, half = Double(width / 2 / radius)
+        var pos: [SCNVector3] = [], uv: [CGPoint] = [], idx: [Int32] = []
+        for c in 0...cols {
+            let t = Double(c) / Double(cols), a = -half + 2 * half * t
+            let x = CGFloat(sin(a)) * radius, z = radius - CGFloat(cos(a)) * radius
+            pos.append(SCNVector3(x, height / 2, z)); uv.append(CGPoint(x: t, y: 0))
+            pos.append(SCNVector3(x, -height / 2, z)); uv.append(CGPoint(x: t, y: 1))
+        }
+        for c in 0..<cols {
+            let a = Int32(c * 2), b = a + 1, d = a + 2, e = a + 3
+            idx += [a, b, d, d, b, e]
+        }
+        let g = SCNGeometry(sources: [SCNGeometrySource(vertices: pos), SCNGeometrySource(textureCoordinates: uv)],
+                            elements: [SCNGeometryElement(indices: idx, primitiveType: .triangles)])
+        g.materials = [material]
+        return g
+    }
+
+    /// Double head-turn: swing the arc so the next screen on that side is in front of you.
+    /// Returns a message for the user.
+    @discardableResult func switchScreen(toRight: Bool) -> String {
+        let order = panels.indices.filter { !panels[$0].pinned }.sorted { slotAngle($0) < slotAngle($1) }   // left → right
+        guard order.count > 1 else { return "Only one screen" }
+        let current = order.min { abs(slotAngle($0) - worldYaw) < abs(slotAngle($1) - worldYaw) }!
+        guard let pos = order.firstIndex(of: current) else { return "" }
+        let nextPos = pos + (toRight ? 1 : -1)
+        guard order.indices.contains(nextPos) else { return toRight ? "No screen further right" : "No screen further left" }
+        let target = order[nextPos]
+        SCNTransaction.begin()
+        SCNTransaction.animationDuration = 0.35
+        worldYaw = slotAngle(target)
+        world.simdOrientation = simd_quatf(angle: worldYaw, axis: SIMD3(0, 1, 0))
+        SCNTransaction.commit()
+        return "Screen \(target + 1) in front"
+    }
+
     private static func placement(angle: Float, distance: Float) -> simd_float4x4 {
         // Turn right by `angle` (rotation about y is counter-clockwise, so negate), then step forward.
         let r = simd_float4x4(simd_quatf(angle: -angle, axis: SIMD3(0, 1, 0)))
@@ -313,6 +371,7 @@ final class WorkspaceView: NSView, SCNSceneRendererDelegate {
         steadiness = Steadiness(rawValue: Settings.steadiness) ?? .medium
         stopAtEdges = Settings.stopAtEdges
         follow = HeadFollow(rawValue: Settings.follow) ?? .both
+        curved = Settings.curved
     }
 
     /// Pins (or unpins) the panel you're looking at: a pinned panel stays in front of your eyes
@@ -380,8 +439,10 @@ final class WorkspaceView: NSView, SCNSceneRendererDelegate {
         let fy = yawFilter.filter(rawYaw, dt: dt, minCutoff: st.minCutoff, beta: st.beta, deadZone: st.deadZone * .pi / 180)
         let fp = pitchFilter.filter(rawPitch, dt: dt, minCutoff: st.minCutoff, beta: st.beta, deadZone: st.deadZone * .pi / 180)
         yaw = follow == .both || follow == .horizontal ? fy * headSpeed : 0
-        if stopAtEdges, let lim = yawLimits, lim.upperBound - lim.lowerBound > 0.09 { yaw = Self.softClamp(yaw, lim) }
-        else if stopAtEdges, let lim = yawLimits { yaw = min(max(yaw, lim.lowerBound), lim.upperBound) }
+        // The arc may have been swung by a double head-turn: its edges move with it.
+        let limits = yawLimits.map { ($0.lowerBound + worldYaw)...($0.upperBound + worldYaw) }
+        if stopAtEdges, let lim = limits, lim.upperBound - lim.lowerBound > 0.09 { yaw = Self.softClamp(yaw, lim) }
+        else if stopAtEdges, let lim = limits { yaw = min(max(yaw, lim.lowerBound), lim.upperBound) }
         pitch = follow == .both || follow == .vertical ? fp * headSpeed : 0
         head.simdOrientation = simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0)) * simd_quatf(angle: pitch, axis: SIMD3(1, 0, 0))
 
@@ -403,6 +464,9 @@ final class WorkspaceView: NSView, SCNSceneRendererDelegate {
     }
 
     var gazedIndex: Int? { gazed }
+
+    /// What each eye shows right now (screenshots for the README and visual tests).
+    func eyeSnapshots() -> [NSImage] { views.filter { !$0.isHidden }.map { $0.snapshot() } }
 }
 
 /// One-euro filter (Casiez et al.): heavy smoothing while the head is still (no shimmer), almost none

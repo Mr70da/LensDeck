@@ -38,7 +38,8 @@ enum YouTubeVR {
         { id: 'sbs',    name: 'Cinema screen, 3D side-by-side', proj: 'screen', pack: 'sbs' },
         { id: 'tb',     name: 'Cinema screen, 3D top-bottom',   proj: 'screen', pack: 'tb' },
       ];
-      const st = { session: null, gl: null, ref: null, prog: null, tex: null, meshes: {}, mode: null, video: null, chosen: false };
+      const st = { session: null, gl: null, ref: null, prog: null, tex: null, meshes: {}, mode: null, video: null, chosen: false,
+                   theater: false, room: null, roomProg: null, glow: [0.3, 0.3, 0.35], glowAt: 0 };
 
       const toast = text => { try { window.webkit.messageHandlers.sbsxr.postMessage({ type: 'toast', text }).catch(() => {}); } catch (e) {} };
       const player = () => document.getElementById('movie_player');
@@ -142,7 +143,8 @@ enum YouTubeVR {
           let aspect = w0 / h0;
           if (mode.pack === 'sbs' && aspect >= 3) aspect /= 2;          // full side-by-side
           if (mode.pack === 'tb' && aspect <= 1.2) aspect *= 2;         // full top-bottom
-          const W = 2.8, H = W / aspect, Z = -4.5;
+          // In theater mode the screen sits at the front of the room, a bit smaller, so the room shows around it.
+          const W = st.theater ? 2.5 : 2.8, H = W / aspect, Z = st.theater ? -4.9 : -4.5;
           grid(1, 1, (s, t) => put((s - 0.5) * W, (0.5 - t) * H, Z, s, t));
         }
         const gl = st.gl, m = { n: idx.length };
@@ -154,7 +156,7 @@ enum YouTubeVR {
         return m;
       }
       function meshes() {
-        const key = st.mode.id + (st.mode.proj === 'screen' ? ':' + st.video.videoWidth + 'x' + st.video.videoHeight : '');
+        const key = st.mode.id + (st.mode.proj === 'screen' ? ':' + st.video.videoWidth + 'x' + st.video.videoHeight + (st.theater ? ':t' : '') : '');
         return st.meshes[key] || (st.meshes[key] = [build(st.mode, 0), build(st.mode, 1)]);
       }
 
@@ -181,6 +183,74 @@ enum YouTubeVR {
         hud.pos = gl.createBuffer();
         hud.uv = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, hud.uv); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
         hud.idx = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, hud.idx); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([0, 2, 1, 1, 2, 3]), gl.STATIC_DRAW);
+      }
+
+      // ---- Theater: a dark cinema room around the cinema screen, lit by the picture ----
+      function roomSetup(gl) {
+        const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+        const p = gl.createProgram();
+        gl.attachShader(p, sh(gl.VERTEX_SHADER, 'attribute vec3 p; attribute vec3 n; attribute vec3 c; uniform mat4 P, V;' +
+          'varying vec3 vp, vn, vc; void main(){ vp = p; vn = n; vc = c; gl_Position = P * V * vec4(p, 1.0); }'));
+        gl.attachShader(p, sh(gl.FRAGMENT_SHADER, 'precision mediump float; varying vec3 vp, vn, vc; uniform vec3 L, Lp;' +
+          'void main(){ vec3 d = Lp - vp; float k = abs(dot(normalize(vn), normalize(d))); float att = 3.0 / (1.0 + 0.06 * dot(d, d));' +
+          'gl_FragColor = vec4(vc * (0.05 + L * k * att), 1.0); }'));
+        gl.linkProgram(p);
+        st.roomProg = p;
+        // Boxes: [cx, cy, cz, w, h, d, r, g, b]. You sit at the origin; the screen is 4.5 m ahead.
+        const boxes = [], F = -1.2, C = 3.2, X = 5, Z0 = -5, Z1 = 4;
+        const wall = [0.16, 0.16, 0.17], floor = [0.14, 0.08, 0.08], seat = [0.2, 0.035, 0.045];
+        boxes.push([0, F, (Z0 + Z1) / 2, 2 * X, 0.02, Z1 - Z0, ...floor], [0, C, (Z0 + Z1) / 2, 2 * X, 0.02, Z1 - Z0, ...wall],
+                   [-X, (F + C) / 2, (Z0 + Z1) / 2, 0.02, C - F, Z1 - Z0, ...wall], [X, (F + C) / 2, (Z0 + Z1) / 2, 0.02, C - F, Z1 - Z0, ...wall],
+                   [0, (F + C) / 2, Z0, 2 * X, C - F, 0.02, ...wall], [0, (F + C) / 2, Z1, 2 * X, C - F, 0.02, ...wall]);
+        for (let row = 1; row <= 3; row++) for (let k = -4; k <= 4; k++) {
+          const top = -0.2 - row * 0.1, h = top - F;            // seat backs just show below the screen
+          boxes.push([k * 0.6 + (row % 2 ? 0 : 0.3), F + h / 2, -row * 1.15, 0.5, h, 0.12, ...seat]);
+        }
+        const pos = [], nor = [], col = [];
+        for (const [cx, cy, cz, w, h, d, r, g, b] of boxes) {
+          const x0 = cx - w / 2, x1 = cx + w / 2, y0 = cy - h / 2, y1 = cy + h / 2, z0 = cz - d / 2, z1 = cz + d / 2;
+          const quad = (a, b2, c2, d2, n) => { for (const v of [a, b2, c2, a, c2, d2]) { pos.push(...v); nor.push(...n); col.push(r, g, b); } };
+          quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1]);
+          quad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [0, 0, -1]);
+          quad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [0, 1, 0]);
+          quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [0, -1, 0]);
+          quad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [1, 0, 0]);
+          quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [-1, 0, 0]);
+        }
+        const buf = a => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(a), gl.STATIC_DRAW); return b; };
+        st.room = { pos: buf(pos), nor: buf(nor), col: buf(col), n: pos.length / 3 };
+      }
+
+      // The screen's average color, a few times a second, so the room glows with the picture.
+      const glowCanvas = document.createElement('canvas'); glowCanvas.width = glowCanvas.height = 4;
+      function updateGlow(v) {
+        const now = performance.now(); if (now - st.glowAt < 200) return; st.glowAt = now;
+        try {
+          const c = glowCanvas.getContext('2d', { willReadFrequently: true }); c.drawImage(v, 0, 0, 4, 4);
+          const d = c.getImageData(0, 0, 4, 4).data; let r = 0, g = 0, b = 0;
+          for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
+          const n = d.length / 4 * 255; st.glow = st.glow.map((o, i) => o + ([r, g, b][i] / n - o) * 0.5);
+        } catch (e) {}
+      }
+
+      function drawRoom(gl, view, V) {
+        const p = st.roomProg, R = st.room;
+        gl.useProgram(p);
+        gl.uniformMatrix4fv(gl.getUniformLocation(p, 'P'), false, view.projectionMatrix);
+        gl.uniformMatrix4fv(gl.getUniformLocation(p, 'V'), false, V);
+        gl.uniform3fv(gl.getUniformLocation(p, 'L'), st.glow.map(x => 0.25 + x * 1.2));
+        gl.uniform3f(gl.getUniformLocation(p, 'Lp'), 0, 0.1, -3.9);
+        for (const [name, buf] of [['p', R.pos], ['n', R.nor], ['c', R.col]]) {
+          const a = gl.getAttribLocation(p, name); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 3, gl.FLOAT, false, 0, 0);
+        }
+        gl.drawArrays(gl.TRIANGLES, 0, R.n);
+        const ac = gl.getAttribLocation(p, 'c'), an = gl.getAttribLocation(p, 'n'); gl.disableVertexAttribArray(ac); gl.disableVertexAttribArray(an);
+        gl.useProgram(st.prog);
+      }
+
+      function toggleTheater() {
+        st.theater = !st.theater; hud.dirty = true;
+        toast(st.theater ? (st.mode.proj === 'screen' ? 'Theater mode' : 'Theater mode (for the cinema screen layouts)') : 'Theater mode off');
       }
 
       // ---- Matrices (column-major) ----
@@ -288,7 +358,8 @@ enum YouTubeVR {
         const bk = button('back', '↺ 10', x); x = bk.x + bk.w + 12;
         const pr = button('play', v.paused ? '▶' : '❚❚', x, { w: 96, size: 34 }); x = pr.x + pr.w + 12;
         const fw = button('fwd', '10 ↻', x); x = fw.x + fw.w + 12;
-        button('next', 'Next ⏭', x);
+        const nx = button('next', 'Next ⏭', x); x = nx.x + nx.w + 12;
+        const th = button('theater', st.theater ? '🎬 Theater ✓' : '🎬 Theater', x);
 
         let rx = HW - 40;
         const ex = button('exit', 'Exit VR', rx, { right: true }); rx = ex.x - 12;
@@ -351,6 +422,7 @@ enum YouTubeVR {
         else if (r.id === 'back') seek(-10);
         else if (r.id === 'fwd') seek(10);
         else if (r.id === 'next') { try { player().nextVideo(); toast('Next video'); } catch (e) {} }
+        else if (r.id === 'theater') toggleTheater();
         else if (r.id === 'recenter') { look.yaw = look.pitch = 0; post('recenter'); toast('Recentered'); }
         else if (r.id === 'zoomin') post('zoom', { factor: 1.25 });
         else if (r.id === 'zoomout') post('zoom', { factor: 0.8 });
@@ -402,6 +474,8 @@ enum YouTubeVR {
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, hud.canvas);
         }
         const p = st.prog, ms = meshes(), screen = st.mode.proj === 'screen';
+        const room = screen && st.theater;
+        if (room) { if (!st.room) roomSetup(gl); updateGlow(v); }
         gl.useProgram(p);
         gl.disable(gl.CULL_FACE); gl.disable(gl.DEPTH_TEST);
         gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -409,8 +483,10 @@ enum YouTubeVR {
         for (const view of pose.views) {
           const vp = layer.getViewport(view), m = ms[view.eye === 'right' ? 1 : 0];
           gl.viewport(vp.x, vp.y, vp.width, vp.height);
+          const V = viewMatrix(view.transform.matrix, screen);
+          if (room) drawRoom(gl, view, V);
           gl.uniformMatrix4fv(gl.getUniformLocation(p, 'P'), false, view.projectionMatrix);
-          gl.uniformMatrix4fv(gl.getUniformLocation(p, 'V'), false, viewMatrix(view.transform.matrix, screen));
+          gl.uniformMatrix4fv(gl.getUniformLocation(p, 'V'), false, V);
           gl.uniform1f(gl.getUniformLocation(p, 'o'), 1);
           gl.bindTexture(gl.TEXTURE_2D, st.tex);
           gl.bindBuffer(gl.ARRAY_BUFFER, m.pos); gl.enableVertexAttribArray(aP); gl.vertexAttribPointer(aP, 3, gl.FLOAT, false, 0, 0);
@@ -434,7 +510,7 @@ enum YouTubeVR {
       function onKey(e) {
         if (!st.session) return;
         const k = e.code;
-        const handled = ['Space', 'KeyK', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyJ', 'KeyL', 'KeyN', 'KeyV', 'KeyC'].includes(k);
+        const handled = ['Space', 'KeyK', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyJ', 'KeyL', 'KeyN', 'KeyV', 'KeyC', 'KeyQ'].includes(k);
         if (!handled) return;
         e.preventDefault(); e.stopImmediatePropagation();
         if (e.type !== 'keydown') return;
@@ -447,7 +523,8 @@ enum YouTubeVR {
         else if (k === 'ArrowUp') seek(60);
         else if (k === 'KeyN') { try { player().nextVideo(); toast('Next video'); } catch (err) {} }
         else if (k === 'KeyV') cycle();
-        else if (k === 'KeyC') { hud.moved = performance.now(); openMenu('quality'); hud.dirty = true; }   // C: quality menu
+        else if (k === 'KeyQ') { hud.moved = performance.now(); openMenu('quality'); hud.dirty = true; }   // Q: quality menu
+        else if (k === 'KeyC') toggleTheater();                                                            // C: theater
       }
       // Registered before the VR session exists, so these keys reach us before the hand controllers.
       window.addEventListener('keydown', onKey, true);
@@ -527,7 +604,8 @@ enum YouTubeVR {
       }
       const bestQuality = () => qualities().filter(q => q !== 'auto')[0] || 'auto';
 
-      async function start() {
+      async function start(opts = {}) {
+        st.theater = !!opts.theater;
         if (st.session) return 'already';
         st.video = videoEl();
         if (!st.video) { toast('Open a video first'); return 'no video'; }
@@ -538,7 +616,7 @@ enum YouTubeVR {
         const canvas = document.createElement('canvas');
         const gl = canvas.getContext('webgl', { xrCompatible: true, antialias: true, alpha: false });
         if (!gl) { toast("WebGL isn't available"); return 'no webgl'; }
-        st.gl = gl; st.meshes = {};
+        st.gl = gl; st.meshes = {}; st.room = null;
         setup(gl);
         let s;
         try { s = await navigator.xr.requestSession('immersive-vr'); }
@@ -546,7 +624,7 @@ enum YouTubeVR {
         st.session = s;
         s.updateRenderState({ baseLayer: new XRWebGLLayer(s, gl) });
         st.ref = await s.requestReferenceSpace('local');
-        s.addEventListener('end', () => { st.session = null; st.gl = null; st.meshes = {}; hud.menu = null; bigPlayer(false); });
+        s.addEventListener('end', () => { st.session = null; st.gl = null; st.meshes = {}; st.room = null; hud.menu = null; bigPlayer(false); });
         if (st.video.paused) st.video.play().catch(() => {});
         s.requestAnimationFrame(onFrame);
         setTimeout(() => toast(st.mode.name + '   ·   move the mouse for controls · drag to look around · Esc exit'), 1500);
@@ -558,7 +636,7 @@ enum YouTubeVR {
         return st.mode.name;
       }
 
-      window.__sbsytvr = { start, cycle, recenter() { look.yaw = look.pitch = 0; },
+      window.__sbsytvr = { start, cycle, togglePlay, recenter() { look.yaw = look.pitch = 0; },
                            get active() { return !!st.session; }, get mode() { return st.mode && st.mode.name; },
                            // Frames drawn, video frames uploaded, and average upload time since the last call.
                            stats() { const now = performance.now(), d = (now - stats.since) / 1000, v = st.video;

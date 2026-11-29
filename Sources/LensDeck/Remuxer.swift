@@ -46,6 +46,19 @@ final class Remuxer {
         return out
     }
 
+    /// Subtitle files taken out of `movie` (an MKV) when it was converted: (file, language code).
+    static func extractedSubtitles(for movie: URL) -> [(URL, String)] {
+        guard needsRemux(movie) else { return [] }
+        let prefix = cachedURL(for: movie).deletingPathExtension().lastPathComponent + ".s"
+        let files = (try? FileManager.default.contentsOfDirectory(at: cacheDir, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.lastPathComponent.hasPrefix(prefix) && $0.pathExtension == "srt" }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            .map { f in
+                let parts = f.deletingPathExtension().lastPathComponent.split(separator: ".")
+                return (f, parts.count >= 3 ? String(parts[2]) : "")
+            }
+    }
+
     private var process: Process?
     private var cancelled = false
 
@@ -89,6 +102,14 @@ final class Remuxer {
             let out = Self.cachedURL(for: url)
             let partial = out.deletingPathExtension().appendingPathExtension("partial.mp4")
             args += ["-sn", "-dn", "-progress", "pipe:1", "-nostats", partial.path]
+            // Text subtitles (SRT, ASS, WebVTT…) go to .srt files next to the conversion, so both eyes can
+            // show them. Picture subtitles (PGS/VobSub) can't be turned into text and are skipped.
+            let textSubs: Set<String> = ["subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text"]
+            for sub in info.streams where sub.codec_type == "subtitle" && textSubs.contains(sub.codec_name ?? "") {
+                let lang = (sub.tags?["language"] ?? sub.tags?["title"] ?? "und").replacingOccurrences(of: "/", with: "-")
+                let file = out.deletingPathExtension().appendingPathExtension("s\(sub.index).\(lang).srt")
+                args += ["-map", "0:\(sub.index)", "-c:s", "srt", file.path]
+            }
 
             let p = Process()
             p.executableURL = URL(fileURLWithPath: ffmpeg)
@@ -145,7 +166,11 @@ final class Remuxer {
                 let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
                 return a > b
             }
-        sorted.dropFirst(keepCached).forEach { try? fm.removeItem(at: $0) }
+        sorted.dropFirst(keepCached).forEach { movie in
+            try? fm.removeItem(at: movie)
+            let prefix = movie.deletingPathExtension().lastPathComponent + ".s"
+            files.filter { $0.lastPathComponent.hasPrefix(prefix) && $0.pathExtension == "srt" }.forEach { try? fm.removeItem(at: $0) }
+        }
     }
 
     // MARK: ffprobe
@@ -158,6 +183,7 @@ final class Remuxer {
             let codec_name: String?
             let channels: Int?
             let disposition: Disposition?
+            let tags: [String: String]?
         }
         struct Format: Decodable { let duration: String? }
         let streams: [Stream]
@@ -168,7 +194,7 @@ final class Remuxer {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: ffprobe)
         p.arguments = ["-v", "error", "-show_entries",
-                       "format=duration:stream=index,codec_type,codec_name,channels:stream_disposition=attached_pic",
+                       "format=duration:stream=index,codec_type,codec_name,channels:stream_disposition=attached_pic:stream_tags=language,title",
                        "-of", "json", url.path]
         let pipe = Pipe()
         p.standardOutput = pipe
