@@ -112,7 +112,7 @@ air mouse for the Virtual Desktop. No app to install.
 <td valign="top">
 
 ### 🔒 Private by design
-No account, no analytics, nothing sent anywhere. The phone controller talks to your Mac over your own Wi-Fi
+No account, no analytics, nothing about you sent anywhere. The phone controller talks to your Mac over your own Wi-Fi
 with a certificate made on your Mac. Free and open source (MIT).
 
 </td>
@@ -132,8 +132,9 @@ with a certificate made on your Mac. Free and open source (MIT).
 
 ## 🚀 Quick start
 
-1. **[Download LensDeck](https://github.com/Mr70da/LensDeck/releases/latest)**, unzip it and drag it to Applications.
-   The first time, **right‑click → Open → Open** (free app, no paid Apple signature).
+1. **[Download LensDeck](https://github.com/Mr70da/LensDeck/releases/latest)**, unzip it and drag it to Applications
+   — or install it with [Homebrew](#homebrew). The first time, **right‑click → Open → Open** (free app, no paid
+   Apple signature). After that it keeps itself up to date.
 2. **Plug in your glasses** and make sure they're an *extended* display (System Settings › Displays).
 3. Open LensDeck — the **Setup Guide** checks everything for you. Then pick a movie, open YouTube and
    press **Watch in VR**, or start the **Virtual Desktop**.
@@ -158,6 +159,24 @@ Optional, for YouTube downloads and MKV files: `brew install yt-dlp ffmpeg`.
 3. The first time, **right-click the app → Open → Open**. (It's a free app without a paid Apple
    developer signature, so macOS asks once.) If macOS says the app "is damaged", run
    `xattr -dr com.apple.quarantine "/Applications/LensDeck.app"` in Terminal.
+
+### Homebrew
+```bash
+brew tap mr70da/lensdeck https://github.com/Mr70da/LensDeck
+brew trust --tap mr70da/lensdeck      # Homebrew 7 and newer: allow this tap, once
+brew install --cask lensdeck
+```
+The first time you open it, macOS may say it can't check the app: open System Settings › Privacy & Security
+and click **Open Anyway** next to LensDeck (only once). To remove it: `brew uninstall --cask lensdeck`
+(add `--zap` to also delete its settings and caches).
+
+### Updates
+LensDeck checks GitHub for a new version once a day. When there is one it shows what's new, and **Install and
+Restart** downloads it, checks it (checksum, app id, version and code signature), replaces itself and restarts,
+in a few seconds. Your settings and permissions stay. It waits while you're watching something, in VR or in
+the Virtual Desktop. **LensDeck › Check for Updates…** checks right away; Settings › General turns the daily
+check off. Homebrew installs update the same way (`brew upgrade --cask lensdeck` works too). Updating from
+inside the app needs LensDeck in a folder you can write to, such as Applications.
 
 ### Build it yourself
 ```bash
@@ -321,13 +340,17 @@ this website* (iPhone), then **Start**. Hold the phone like a remote, point the 
 | | VR websites | YouTube in VR | Movies | Virtual Desktop, menus |
 |---|---|---|---|---|
 | Point | Aims the hand controller | Pointer on the control bar | — | Moves the Mac's pointer |
-| Trigger | Select | Click | Play / pause | Click (hold to drag) |
-| Grip | Squeeze | Recenter | Recenter | Right-click |
+| Trigger | Select (hold = held) | Click | Play / pause | Left button — hold to drag, aim or fire |
+| Grip | Squeeze (hold = grab) | Recenter | Recenter | Right button — hold for right-drag |
 | A · B | A · B buttons | Play/pause · layout | Play/pause · subtitles | Click · — |
-| Thumbstick | Thumbstick | ← → 10 s · ↑ ↓ zoom | ← → 10 s · ↑ ↓ volume · click = playlist | Scroll |
+| Thumbstick | Thumbstick | ← → 10 s · ↑ ↓ zoom | ← → 10 s · ↑ ↓ volume · click = playlist | Scroll · click = pointer to the middle |
 | ☰ Menu | — | Leave VR | Home screen | Leave the desktop / home |
+| ◎ Recenter | Straight ahead | Straight ahead | Straight ahead | Pointer to the middle of its screen |
 
-VR websites that vibrate their controllers make an Android phone vibrate too. Clicking *other* apps with the
+Trigger and grip stay pressed for as long as you hold them, in VR and on the Mac, so you can drag, hold to
+aim or fire in games, and grab things in VR. Mouse-look games that hide the pointer get the movement too. If the
+pointer and the phone drift apart, tap ◎ or click the thumbstick: the pointer jumps to the middle of the screen
+and wherever the phone points now becomes the middle. VR websites that vibrate their controllers make an Android phone vibrate too. Clicking *other* apps with the
 phone needs LensDeck turned on in System Settings › Privacy & Security › Accessibility (it asks once); LensDeck's
 own windows work without it. Nothing leaves your network.
 
@@ -413,9 +436,11 @@ Code tour and how to contribute: [CONTRIBUTING.md](CONTRIBUTING.md). What's next
 
 ## Privacy
 
-LensDeck has no accounts, no analytics and sends nothing anywhere. Web pages you open in its
+LensDeck has no accounts, no analytics and sends nothing about you anywhere. Web pages you open in its
 browser are loaded like in Safari, and YouTube videos are downloaded by yt-dlp straight from YouTube.
 Screen Recording is used only to show your virtual screens on the glasses; nothing is saved.
+The once-a-day update check only reads LensDeck's latest release from GitHub (turn it off in Settings › General);
+it sends nothing about you or your Mac beyond what any web request does.
 
 ## 💜 Support the project
 

@@ -48,10 +48,10 @@ final class PhoneControllerWindow: NSWindowController {
         status.font = .systemFont(ofSize: 14, weight: .semibold)
 
         let map = NSTextField(wrappingLabelWithString: """
-        VR websites: trigger, grip, A, B and thumbstick like the right Touch controller · vibration on Android.
+        VR websites: trigger, grip, A, B and thumbstick like the right Touch controller · hold trigger or grip to hold them · vibration on Android.
         YouTube in VR: point at the control bar, trigger clicks · A play/pause · B layout · stick ← → 10 s.
         Movies: trigger or A play/pause · stick ← → 10 s, ↑ ↓ volume · B subtitles · grip recenter · menu home.
-        Virtual Desktop and menus: an air mouse · trigger click · grip right-click · stick ↑ ↓ scroll.
+        Mac and Virtual Desktop: an air mouse · trigger = left button, grip = right button, hold to drag or fire in games · stick scrolls · ◎ or stick click centers the pointer.
         """)
         map.font = .systemFont(ofSize: 12)
         map.textColor = .secondaryLabelColor

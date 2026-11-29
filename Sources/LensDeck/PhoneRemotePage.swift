@@ -15,7 +15,7 @@ enum PhoneRemotePage {
     <title>LensDeck Controller</title>
     <style>
       :root { --bg: #0b0d17; --panel: #171a2b; --line: #2a2f4a; --text: #f2f4ff; --dim: #8d93b8; --accent: #7c4dff; --cyan: #3fd0ff; }
-      * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+      * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
       html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 600 15px -apple-system, system-ui, Roboto, sans-serif; overflow: hidden; touch-action: none; }
       body { display: flex; flex-direction: column; padding: max(12px, env(safe-area-inset-top)) 14px max(14px, env(safe-area-inset-bottom)); gap: 12px; }
       header { display: flex; align-items: center; gap: 10px; }
@@ -56,7 +56,7 @@ enum PhoneRemotePage {
       </div>
       <header><span class="dot" id="dot"></span><b>LensDeck</b><span id="aim">—</span></header>
       <div id="hint">Connecting…</div>
-      <div class="btn" id="trigger" data-b="1">Trigger<small>select · click</small></div>
+      <div class="btn" id="trigger" data-b="1">Trigger<small>click · hold to drag, aim or fire</small></div>
       <div class="row" id="mid">
         <div id="stick" data-b="32"><div id="knob"></div></div>
         <div id="ab">
@@ -64,10 +64,10 @@ enum PhoneRemotePage {
           <div class="btn" id="abtn" data-b="4">A</div>
         </div>
       </div>
-      <div class="btn" id="grip" data-b="2">Grip<small>squeeze · right-click</small></div>
+      <div class="btn" id="grip" data-b="2">Grip<small>squeeze · right button · hold to grab</small></div>
       <div class="row" id="bottom">
         <div class="btn" id="menu" data-b="16">☰ Menu</div>
-        <div class="btn" id="center">◎ Recenter</div>
+        <div class="btn" id="center">◎ Recenter<small>pointer to the middle</small></div>
       </div>
     <script>
     (() => {
@@ -103,13 +103,48 @@ enum PhoneRemotePage {
         $('aim').textContent = o.ok ? `${(y * 57.3).toFixed(0)}° ${(p * 57.3).toFixed(0)}°` : 'no gyro';
       }
 
-      // Buttons: multi-touch, press = while a finger is on it.
+      // A long press must stay a press: no text selection, magnifier, context menu or scrolling taking the touch away.
+      document.addEventListener('contextmenu', e => e.preventDefault());
+      document.addEventListener('selectstart', e => e.preventDefault());
+      document.addEventListener('touchstart', e => { if (e.target.closest('.btn, #stick')) e.preventDefault(); }, { passive: false });
+      document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+
+      // Buttons: multi-touch, held for as long as a finger is on it (two fingers on one button: until both lift).
+      const held = new Map();
       for (const el of document.querySelectorAll('[data-b]')) {
         const bit = +el.dataset.b;
         if (el.id === 'stick') continue;
-        el.addEventListener('pointerdown', e => { el.setPointerCapture(e.pointerId); buttons |= bit; el.classList.add('down'); buzz(12); send(); });
-        const up = () => { buttons &= ~bit; el.classList.remove('down'); send(); };
-        el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+        const fingers = new Set();
+        held.set(el, fingers);
+        el.addEventListener('pointerdown', e => {
+          try { el.setPointerCapture(e.pointerId); } catch (x) {}
+          fingers.add(e.pointerId); buttons |= bit; el.classList.add('down'); buzz(12); send();
+        });
+        const up = e => {
+          fingers.delete(e.pointerId);
+          if (fingers.size) return;
+          buttons &= ~bit; el.classList.remove('down'); send();
+        };
+        el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up); el.addEventListener('lostpointercapture', up);
+      }
+      // Volume buttons as trigger (up) and grip (down), held while pressed — only where the phone's browser passes
+      // them to web pages (some Android browsers; iPhone browsers never do).
+      const volKeys = { AudioVolumeUp: [1, 'trigger'], VolumeUp: [1, 'trigger'], AudioVolumeDown: [2, 'grip'], VolumeDown: [2, 'grip'] };
+      const volKey = (e, down) => {
+        const k = volKeys[e.key] || volKeys[e.code] || (e.keyCode === 175 ? volKeys.VolumeUp : e.keyCode === 174 ? volKeys.VolumeDown : null);
+        if (!k) return;
+        e.preventDefault();
+        const [bit, id] = k;
+        if (down === !!(buttons & bit)) return;
+        buttons = down ? buttons | bit : buttons & ~bit;
+        $(id).classList.toggle('down', down); if (down) buzz(12); send();
+      };
+      window.addEventListener('keydown', e => volKey(e, true), true);
+      window.addEventListener('keyup', e => volKey(e, false), true);
+      // The page going to the background (screen off, app switch) lets go of everything.
+      function releaseAll() {
+        for (const [el, f] of held) { f.clear(); el.classList.remove('down'); }
+        buttons = 0; stick = [0, 0]; knob.style.transform = ''; st.classList.remove('down'); stickDown = 0; send();
       }
       $('center').addEventListener('pointerdown', () => { $('center').classList.add('down'); recenter(); });
       $('center').addEventListener('pointerup', () => $('center').classList.remove('down'));
@@ -145,7 +180,7 @@ enum PhoneRemotePage {
         setInterval(send, 16);
         setTimeout(() => { if (!o.ok) $('hint').textContent = 'No gyroscope readings — buttons still work'; }, 2000);
       });
-      document.addEventListener('visibilitychange', async () => { if (!document.hidden) { try { await navigator.wakeLock?.request('screen'); } catch (e) {} } });
+      document.addEventListener('visibilitychange', async () => { if (document.hidden) releaseAll(); if (!document.hidden) { try { await navigator.wakeLock?.request('screen'); } catch (e) {} } });
     })();
     </script>
     </body></html>

@@ -41,6 +41,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var phoneAim: (yaw: Double, pitch: Double)?
     private var phoneRepeatAt = Date.distantPast
     private var askedAccessibility = false
+    /// When the phone last sent anything, so a held button is let go if the phone goes quiet (screen off, Wi-Fi gone).
+    private var lastPhoneAt = Date.distantPast
+    private var phoneWatchdog: Timer?
+    /// Air mouse: the leftover fraction of a pixel, so slow aiming still moves, and the last click for double-clicks.
+    private var phoneCarry = CGPoint.zero
+    private var lastPhoneClick: (at: Date, p: CGPoint, count: Int64) = (.distantPast, .zero, 0)
     /// The movie is an iPhone / Vision Pro spatial video (two pictures, one per eye).
     private var isSpatial = false
     /// Theater mode: normal and 3D movies on a screen inside a cinema room (C).
@@ -141,9 +147,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         stereoView.subtitleScale = CGFloat(Settings.subtitleSize)
         headTracker.gestures.onNod = { [weak self] in self?.nodded() }
         phone.onState = { [weak self] in self?.phoneState($0) }
+        // An update found in the background waits until you're not watching anything or in VR.
+        Updater.shared.canInterrupt = { [weak self] in
+            guard let self else { return true }
+            return self.workspace == nil && !self.xrActive && (self.homeVisible || self.player.timeControlStatus != .playing)
+        }
+        Updater.shared.startAutomaticChecks()
         phone.onRecenter = { [weak self] in self?.phoneRecenter() }
         phone.onConnectionChange = { [weak self] name in
             guard let self else { return }
+            if name == nil { self.releasePhoneButtons() }
             self.phoneWindow?.update(url: self.phone.url, phone: name, error: self.phone.error)
             if self.homeVisible { self.refreshHome() }
             if let name { self.flashAnywhere("📱 \(name) connected — point and press the trigger") }
@@ -948,6 +961,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    @objc private func checkForUpdates(_ sender: Any?) { Updater.shared.check(userInitiated: true) }
+
     @objc private func openRepo(_ sender: Any?) { if let u = AppInfo.repoURL { NSWorkspace.shared.open(u) } }
     @objc private func reportProblem(_ sender: Any?) {
         if let u = AppInfo.repoURL?.appendingPathComponent("issues/new/choose") { NSWorkspace.shared.open(u) }
@@ -1377,18 +1392,71 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         else if !homeVisible, !browsing { stereoView.flash(text, duration: 2.5) }
     }
 
-    /// ◎ on the phone: it points straight ahead now, and so does your head.
+    /// ◎ on the phone: it points straight ahead now, and so does your head. As an air mouse it also puts the
+    /// pointer back in the middle of the screen it's on (the phone and the pointer drift apart over time).
     private func phoneRecenter() {
         phoneAim = nil
-        if let w = workspace { w.recenter(); return }
-        headTracker.recenter()
-        vrView.resetDrag()
-        if browsing, xrActive { browser?.recenterPage() }
-        flashAnywhere("Recentered")
+        if browsing, xrActive {
+            headTracker.recenter()
+            vrView.resetDrag()
+            browser?.recenterPage()
+            flashAnywhere("Recentered")
+            return
+        }
+        if phoneDrivesMovie {
+            headTracker.recenter()
+            vrView.resetDrag()
+            flashAnywhere("Recentered")
+            return
+        }
+        if let w = workspace { w.recenter() } else { headTracker.recenter(); vrView.resetDrag() }
+        centerPointer()
+    }
+
+    /// Air mouse: the pointer jumps to the middle of the screen it's on, and the phone's current direction becomes "the middle".
+    private func centerPointer() {
+        phoneAim = nil
+        phoneCarry = .zero
+        guard let cur = CGEvent(source: nil)?.location else { return }
+        let screen = NSScreen.screens.first { CGDisplayBounds($0.displayID).contains(cur) } ?? NSScreen.main
+        guard let screen else { return }
+        let b = CGDisplayBounds(screen.displayID)
+        let c = CGPoint(x: b.midX, y: b.midY)
+        let held = lastPhone.buttons
+        if AXIsProcessTrusted() {
+            let type: CGEventType = held.contains(.trigger) ? .leftMouseDragged : held.contains(.grip) ? .rightMouseDragged : .mouseMoved
+            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: c, mouseButton: held.contains(.grip) ? .right : .left)?.post(tap: .cghidEventTap)
+        } else {
+            CGWarpMouseCursorPosition(c)
+            CGAssociateMouseAndMouseCursorPosition(1)
+        }
+        flashAnywhere("Pointer centered")
+        phone.vibrate(milliseconds: 25)
+    }
+
+    private var phoneDrivesMovie: Bool {
+        workspace == nil && !homeVisible && !browsing && player.currentItem != nil && (NSApp.isActive || window.isVisible)
+    }
+
+    /// Let go of every phone button (the phone disconnected or stopped sending), so nothing stays held down.
+    private func releasePhoneButtons() {
+        guard !lastPhone.buttons.isEmpty || lastPhone.stickX != 0 || lastPhone.stickY != 0 else { return }
+        var s = lastPhone
+        s.buttons = []
+        s.stickX = 0; s.stickY = 0
+        phoneState(s)
     }
 
     /// Where each phone message goes: the page's VR, the movie, or the Mac's pointer.
     private func phoneState(_ s: PhoneState) {
+        lastPhoneAt = Date()
+        if phoneWatchdog == nil {
+            // The page sends at least 4 times a second; a second of silence with a button held means the phone is gone.
+            phoneWatchdog = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
+                guard let self, !self.lastPhone.buttons.isEmpty, Date().timeIntervalSince(self.lastPhoneAt) > 1.0 else { return }
+                self.releasePhoneButtons()
+            }
+        }
         let pressed = s.buttons.subtracting(lastPhone.buttons), released = lastPhone.buttons.subtracting(s.buttons)
         defer { lastPhone = s }
         if browsing, xrActive {
@@ -1397,7 +1465,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             phoneAim = nil
             return
         }
-        if workspace == nil, !homeVisible, !browsing, player.currentItem != nil, NSApp.isActive || window.isVisible {
+        if phoneDrivesMovie {
             phoneAim = nil
             movieButtons(s, pressed: pressed)
             return
@@ -1440,11 +1508,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if Date() >= phoneRepeatAt { phoneRepeatAt = Date().addingTimeInterval(0.3); step(dx, dy) }
     }
 
-    /// Air mouse: turning the phone moves the Mac's pointer; trigger = click (hold to drag), grip = right-click,
-    /// thumbstick ↑ ↓ = scroll. Clicking other apps needs Accessibility permission (asked once).
+    /// Air mouse: turning the phone moves the Mac's pointer. Trigger (or A) is the left button and grip the right one:
+    /// they stay down while you hold them, so you can drag, hold to aim or fire in games, and long-press.
+    /// Thumbstick ↑ ↓ ← → scrolls, a thumbstick click (or ◎) puts the pointer back in the middle of the screen.
+    /// Games that hide the pointer read the movement itself, which is sent with every move.
+    /// Using other apps needs Accessibility permission (asked once); LensDeck's own windows work without it.
     private func airMouse(_ s: PhoneState, pressed: PhoneState.Buttons, released: PhoneState.Buttons) {
         guard let cur = CGEvent(source: nil)?.location else { return }
-        var p = cur
+        var d = CGPoint.zero
         if let a = phoneAim {
             var dyaw = s.yaw - a.yaw
             if dyaw > .pi { dyaw -= 2 * .pi } else if dyaw < -.pi { dyaw += 2 * .pi }
@@ -1452,43 +1523,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // Ignore the sensor's tiny jitter (under ~0.05°) so a resting phone leaves the pointer alone.
             if abs(dyaw) > 0.0009 || abs(dpitch) > 0.0009 {
                 let k = Settings.phonePointerSpeed
-                p.x -= CGFloat(dyaw * k)
-                p.y -= CGFloat(dpitch * k)
+                d = CGPoint(x: -dyaw * k + phoneCarry.x, y: -dpitch * k + phoneCarry.y)
                 phoneAim = (s.yaw, s.pitch)
             }
         } else {
             phoneAim = (s.yaw, s.pitch)
         }
+        let step = CGPoint(x: d.x.rounded(.towardZero), y: d.y.rounded(.towardZero))
+        phoneCarry = CGPoint(x: d.x - step.x, y: d.y - step.y)
+
+        let left = s.buttons.contains(.trigger) || s.buttons.contains(.a)
+        let wasLeft = lastPhone.buttons.contains(.trigger) || lastPhone.buttons.contains(.a)
+        let right = s.buttons.contains(.grip), wasRight = lastPhone.buttons.contains(.grip)
+        let trusted = AXIsProcessTrusted()
+
         let bounds = NSScreen.screens.reduce(CGRect.null) { $0.union(CGDisplayBounds($1.displayID)) }
+        var p = CGPoint(x: cur.x + step.x, y: cur.y + step.y)
         p.x = min(max(p.x, bounds.minX), bounds.maxX - 1)
         p.y = min(max(p.y, bounds.minY), bounds.maxY - 1)
-        let dragging = s.buttons.contains(.trigger)
-        if p != cur {
-            if AXIsProcessTrusted() {
-                CGEvent(mouseEventSource: nil, mouseType: dragging ? .leftMouseDragged : .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+
+        func event(_ type: CGEventType, _ button: CGMouseButton, delta: CGPoint = .zero, clicks: Int64 = 1) -> CGEvent? {
+            guard let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: button) else { return nil }
+            e.setIntegerValueField(.mouseEventDeltaX, value: Int64(delta.x))
+            e.setIntegerValueField(.mouseEventDeltaY, value: Int64(delta.y))
+            if type != .mouseMoved { e.setIntegerValueField(.mouseEventClickState, value: clicks) }
+            return e
+        }
+
+        if step != .zero {
+            let type: CGEventType = left ? .leftMouseDragged : right ? .rightMouseDragged : .mouseMoved
+            if trusted {
+                event(type, right && !left ? .right : .left, delta: step)?.post(tap: .cghidEventTap)
             } else {
                 CGWarpMouseCursorPosition(p)
                 CGAssociateMouseAndMouseCursorPosition(1)
+                if type != .mouseMoved { _ = postInOwnWindow(type, at: p) }
             }
         }
-        func click(_ type: CGEventType, _ button: CGMouseButton) {
-            if postInOwnWindow(type, at: p) { return }
-            guard AXIsProcessTrusted() else { askForAccessibility(); return }
-            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: button)?.post(tap: .cghidEventTap)
+
+        func button(_ type: CGEventType, _ b: CGMouseButton) {
+            var clicks: Int64 = 1
+            if type == .leftMouseDown || type == .rightMouseDown {
+                // Two presses close together (in time and place) are a double-click, three a triple-click.
+                let l = lastPhoneClick
+                if Date().timeIntervalSince(l.at) < NSEvent.doubleClickInterval, hypot(p.x - l.p.x, p.y - l.p.y) < 8 { clicks = min(l.count + 1, 3) }
+                lastPhoneClick = (Date(), p, clicks)
+            } else {
+                clicks = lastPhoneClick.count
+            }
+            if trusted { event(type, b, clicks: clicks)?.post(tap: .cghidEventTap); return }
+            if postInOwnWindow(type, at: p, clicks: clicks) { return }
+            askForAccessibility()
         }
-        if pressed.contains(.trigger) || pressed.contains(.a) { click(.leftMouseDown, .left) }
-        if released.contains(.trigger) || released.contains(.a) { click(.leftMouseUp, .left) }
-        if pressed.contains(.grip) { click(.rightMouseDown, .right) }
-        if released.contains(.grip) { click(.rightMouseUp, .right) }
+        if left, !wasLeft { button(.leftMouseDown, .left) }
+        if !left, wasLeft { button(.leftMouseUp, .left) }
+        if right, !wasRight { button(.rightMouseDown, .right) }
+        if !right, wasRight { button(.rightMouseUp, .right) }
+        if pressed.contains(.stick) { centerPointer() }
         if pressed.contains(.menu) { if workspace != nil { stopWorkspace() } else { showHome() } }
-        if abs(s.stickY) > 0.2 || abs(s.stickX) > 0.2, AXIsProcessTrusted() {
+        if abs(s.stickY) > 0.2 || abs(s.stickX) > 0.2, trusted {
             CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
                     wheel1: Int32(-s.stickY * 40), wheel2: Int32(-s.stickX * 40), wheel3: 0)?.post(tap: .cghidEventTap)
         }
     }
 
-    /// Clicks on LensDeck's own windows work without any permission.
-    private func postInOwnWindow(_ type: CGEventType, at p: CGPoint) -> Bool {
+    /// Clicks and drags on LensDeck's own windows work without any permission.
+    private func postInOwnWindow(_ type: CGEventType, at p: CGPoint, clicks: Int64 = 1) -> Bool {
         let flipY = NSScreen.screens.first.map { $0.frame.maxY } ?? 0
         let pt = NSPoint(x: p.x, y: flipY - p.y)
         guard let w = NSApp.windows.first(where: { $0.isVisible && $0.frame.contains(pt) && $0.windowNumber == NSWindow.windowNumber(at: pt, belowWindowWithWindowNumber: 0) }) else { return false }
@@ -1496,14 +1596,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         switch type {
         case .leftMouseDown: kind = .leftMouseDown
         case .leftMouseUp: kind = .leftMouseUp
+        case .leftMouseDragged: kind = .leftMouseDragged
         case .rightMouseDown: kind = .rightMouseDown
         case .rightMouseUp: kind = .rightMouseUp
+        case .rightMouseDragged: kind = .rightMouseDragged
         default: return false
         }
         guard let e = NSEvent.mouseEvent(with: kind, location: w.convertPoint(fromScreen: pt), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                         windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return false }
+                                         windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: Int(clicks), pressure: kind == .leftMouseUp || kind == .rightMouseUp ? 0 : 1) else { return false }
         if kind == .leftMouseDown { w.makeKeyAndOrderFront(nil) }
-        w.sendEvent(e)
+        // Queued, not sent directly: a held button starts a tracking loop (sliders, drags) that then picks up the
+        // drags and the release that follow from the queue.
+        NSApp.postEvent(e, atStart: false)
         return true
     }
 
@@ -1530,6 +1634,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             menu.addItem(i)
         }
         item(appMenu, "About LensDeck", #selector(showAbout(_:)))
+        item(appMenu, "Check for Updates…", #selector(checkForUpdates(_:)))
         appMenu.addItem(.separator())
         item(appMenu, "Settings…", #selector(showSettings(_:)), ",")
         appMenu.addItem(.separator())

@@ -133,6 +133,11 @@ enum Settings {
     }
 
     // Other glasses (experimental head tracking)
+    /// Check GitHub for a new LensDeck once a day and offer to install it.
+    static var autoUpdate: Bool {
+        get { d.object(forKey: "autoUpdate") as? Bool ?? true }
+        set { d.set(newValue, forKey: "autoUpdate") }
+    }
     static var otherGlasses: Bool {
         get { d.object(forKey: "otherGlasses") as? Bool ?? true }
         set { d.set(newValue, forKey: "otherGlasses") }
@@ -194,6 +199,10 @@ final class SettingsWindowController: NSWindowController {
                      format: { "\(Int($0))%" + ($0 > 100 ? " boost" : "") })
             f.check("Switch the glasses to 3D by themselves", "When a 3D, 180° or 360° movie starts, and back to 2D on the home screen and when you quit.",
                     { Settings.autoGlasses3D }, { Settings.autoGlasses3D = $0 })
+            f.check("Check for updates automatically", "Once a day LensDeck looks for a new version on GitHub and offers to install it.",
+                    { Settings.autoUpdate }, { Settings.autoUpdate = $0 })
+            f.info("Version", { AppInfo.version })
+            f.buttons([("Check for Updates Now", { Updater.shared.check(userInitiated: true) })])
             f.buttons([("Setup Guide…", { [weak self] in self?.onShowSetup?() }),
                        ("Reset All Settings…", { SettingsWindowController.confirmReset() })])
         }

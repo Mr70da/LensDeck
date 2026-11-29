@@ -137,7 +137,8 @@ final class PhoneRemote {
         return d
     }
 
-    /// A self-signed certificate made once with macOS's openssl and kept in Application Support.
+    /// A self-signed certificate made once with macOS's openssl and kept in Application Support
+    /// (loaded into memory only on macOS 15+, never into your keychain).
     static func identity() -> SecIdentity? {
         let p12 = supportDir.appendingPathComponent("phone-controller.p12")
         let pass = "lensdeck"
@@ -154,7 +155,11 @@ final class PhoneRemote {
         }
         guard let data = try? Data(contentsOf: p12) else { return nil }
         var items: CFArray?
-        let status = SecPKCS12Import(data as CFData, [kSecImportExportPassphrase as String: pass] as CFDictionary, &items)
+        var options: [String: Any] = [kSecImportExportPassphrase as String: pass]
+        // Keep the key in LensDeck's memory only. Imported into the login keychain, macOS would ask for your
+        // keychain password every time LensDeck uses it (and again after each update).
+        if #available(macOS 15.0, *) { options[kSecImportToMemoryOnly as String] = true }
+        let status = SecPKCS12Import(data as CFData, options as CFDictionary, &items)
         guard status == errSecSuccess, let first = (items as? [[String: Any]])?.first,
               let id = first[kSecImportItemIdentity as String] else {
             try? FileManager.default.removeItem(at: p12)   // made by an incompatible openssl: make a new one next time

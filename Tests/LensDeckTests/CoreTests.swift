@@ -205,3 +205,33 @@ final class PhoneControllerTests: XCTestCase {
         XCTAssertEqual(PhoneRemotePage.html.contains("data-b=\"16\""), true)
     }
 }
+
+final class UpdaterTests: XCTestCase {
+    func testVersionOrder() {
+        XCTAssertEqual(AppVersion.isNewer("1.4.0", than: "1.3.0"), true)
+        XCTAssertEqual(AppVersion.isNewer("1.10.0", than: "1.9.2"), true)
+        XCTAssertEqual(AppVersion.isNewer("1.4", than: "1.4.0"), false)
+        XCTAssertEqual(AppVersion.isNewer("1.3.9", than: "1.4.0"), false)
+        XCTAssertEqual(AppVersion.isNewer("2.0.0-beta", than: "1.9"), true)
+    }
+
+    func testReadsGitHubRelease() {
+        let json = """
+        {"tag_name":"v1.4.0","draft":false,"prerelease":false,"body":"## New\\n- **Updates**","html_url":"https://github.com/Mr70da/LensDeck/releases/tag/v1.4.0",
+         "assets":[{"name":"LensDeck-1.4.0.zip.sha256","browser_download_url":"https://example.com/a.sha256"},
+                   {"name":"LensDeck-1.4.0.zip","browser_download_url":"https://example.com/a.zip"}]}
+        """
+        let r = ReleaseInfo.parse(Data(json.utf8))
+        XCTAssertEqual(r?.version, "1.4.0")
+        XCTAssertEqual(r?.zip.absoluteString, "https://example.com/a.zip")
+        XCTAssertEqual(r?.checksum?.absoluteString, "https://example.com/a.sha256")
+        // A release without the zipped app, or a pre-release, is not offered.
+        XCTAssertEqual(ReleaseInfo.parse(Data(#"{"tag_name":"v2.0.0","assets":[]}"#.utf8)) == nil, true)
+        XCTAssertEqual(ReleaseInfo.parse(Data(json.replacingOccurrences(of: #""prerelease":false"#, with: #""prerelease":true"#).utf8)) == nil, true)
+    }
+
+    func testReleaseNotesLoseMarkdown() {
+        let s = Updater.render(markdown: "## What's new\n- **Bold** and `code`").string
+        XCTAssertEqual(s, "What's new\n•  Bold and code\n")
+    }
+}

@@ -57,12 +57,17 @@ Launch blockers: without these a stranger can't install, understand or trust the
 
 - [x] Phone as a Quest-style controller (gyro aiming, buttons, thumbstick)
 
-## v1.4 — next
+## v1.4 — done
+
+- [x] Automatic updates from GitHub releases (checked, installed and restarted from inside the app)
+- [x] Homebrew cask (`brew install --cask lensdeck`), updated by the release workflow
+- [x] Phone controller: hold trigger and grip, center the pointer
+
+## v1.5 — next
 
 - Spatial photos and a 3D photo viewer (MPO, side-by-side, 360° photos)
 - Signed and notarized build (needs an Apple Developer account) so it opens without the
   right-click → Open step, plus a `.dmg`
-- Homebrew cask (`brew install --cask lensdeck`)
 - VITURE One / Pro (older models) once their protocol is documented
 
 ## Later

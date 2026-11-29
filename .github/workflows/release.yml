@@ -23,3 +23,16 @@ jobs:
             dist/*.zip
             dist/*.sha256
           generate_release_notes: true
+      # Point the Homebrew cask (Casks/lensdeck.rb on main) at this release.
+      - name: Update the Homebrew cask
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          SHA="$(cut -d' ' -f1 "dist/LensDeck-$VERSION.zip.sha256")"
+          git fetch origin main
+          git checkout -B main origin/main
+          ./scripts/update-cask.sh "$VERSION" "$SHA"
+          if ! git diff --quiet Casks/lensdeck.rb; then
+            git -c user.name="Mr70da" -c user.email="28736788+Mr70da@users.noreply.github.com" \
+              commit -m "Homebrew cask: LensDeck $VERSION" Casks/lensdeck.rb
+            git push origin main
+          fi

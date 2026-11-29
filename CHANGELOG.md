@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.4.0
+
+- **Automatic updates:** LensDeck checks GitHub once a day and, when there's a new version, shows what's new
+  and installs it with one click — it downloads, checks the download, swaps itself and restarts, keeping your
+  settings and permissions. It never interrupts a movie, VR or the Virtual Desktop. LensDeck › Check for
+  Updates… checks right away; Settings › General turns the daily check off.
+- **Install with Homebrew:** `brew tap mr70da/lensdeck https://github.com/Mr70da/LensDeck`, then
+  `brew install --cask lensdeck`. The cask follows every release by itself.
+- **Phone controller: hold trigger and grip.** They stay pressed for as long as your finger is on them — on the
+  Mac they're the left and right mouse buttons (drag, hold to aim or fire in games, double-click), in VR websites
+  the controller's trigger and grip (hold to grab). Long presses are no longer cancelled by the phone's own
+  text-selection or context menu, and held buttons are let go if the phone disconnects or its screen turns off.
+  Mouse-look games that hide the pointer now get the phone's movement.
+- **Phone controller: center the pointer.** As an air mouse, ◎ Recenter or a thumbstick click puts the pointer in
+  the middle of its screen and makes the phone's current direction the middle.
+- Fixed: opening the Phone Controller asked for your login keychain password. LensDeck's controller
+  certificate is now kept in memory only (macOS 15 and newer) and never added to your keychain.
+
 ## 1.3.0
 
 - **Phone controller:** scan a QR code and your phone becomes a Meta Quest–style controller — the gyroscope
