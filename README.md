@@ -1,0 +1,334 @@
+<p align="center">
+  <img src="docs/banner.png" alt="LensDeck — your Mac, on your glasses" width="100%">
+</p>
+
+<p align="center">
+  <a href="https://github.com/Mr70da/LensDeck/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Mr70da/LensDeck?style=for-the-badge&color=7c4dff&label=download"></a>
+  <img alt="macOS 13+" src="https://img.shields.io/badge/macOS-13%2B-1f2937?style=for-the-badge&logo=apple&logoColor=white">
+  <img alt="Swift" src="https://img.shields.io/badge/Swift-native-f05138?style=for-the-badge&logo=swift&logoColor=white">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-22c55e?style=for-the-badge"></a>
+  <a href="https://github.com/Mr70da/LensDeck/actions/workflows/build.yml"><img alt="Build" src="https://img.shields.io/github/actions/workflow/status/Mr70da/LensDeck/build.yml?style=for-the-badge&label=build"></a>
+</p>
+
+<p align="center">
+  <b>LensDeck turns your RayNeo AR glasses into a 3D cinema, a VR headset and a multi‑monitor desk — powered by your Mac.</b><br>
+  Free and open source · native macOS app · no account, no tracking
+</p>
+
+<p align="center">
+  <a href="https://github.com/Mr70da/LensDeck/releases/latest"><b>⬇️ Download for Mac</b></a> ·
+  <a href="#-quick-start">Quick start</a> ·
+  <a href="#using-it">Guide</a> ·
+  <a href="#troubleshooting">Help</a> ·
+  <a href="ROADMAP.md">Roadmap</a>
+</p>
+
+---
+
+## ✨ Why LensDeck?
+
+Display glasses like the RayNeo Air are a giant screen you can wear — but on a Mac they're just "another
+monitor". LensDeck makes them shine:
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### 🎬 A 3D cinema in your pocket
+Side‑by‑side and top‑bottom 3D movies in **true 3D**, full screen, 1920×1080 per eye. The glasses
+switch to 3D by themselves. MP4, MKV, MOV, WebM, AVI, TS.
+
+</td>
+<td width="50%" valign="top">
+
+### ▶️ YouTube in VR — like a headset
+Press **Watch in VR** on any YouTube video: **360°** all around you, **VR180** in front of you, any other
+video on a **giant cinema screen**. Streams in **4K at 60 fps**, with YouTube‑style controls and
+quality picker floating in front of you.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🌐 180° and 360° video
+VR180, 360° 2D/3D and YouTube's cubemap format. Turn your head to look around — LensDeck reads the
+glasses' motion sensor. Or drag with the mouse.
+
+</td>
+<td valign="top">
+
+### 🖥 Floating work screens
+Up to **3 virtual monitors** that macOS treats as real displays, floating in front of you. Turn your
+head to switch screens, pin one to your view, make them ultrawide — and work in any app.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🥽 VR websites (WebXR)
+Sites built for VR headsets (three.js, A‑Frame, Babylon.js…) think your glasses **are** a headset.
+Mouse and keyboard become the hand controllers.
+
+</td>
+<td valign="top">
+
+### 🔊 Loud, clear sound
+Volume up to **200%** like VLC, softly limited instead of crackling — and the sound stays on the
+glasses when they switch to 3D.
+
+</td>
+</tr>
+</table>
+
+<p align="center">
+  <img src="docs/home.png" width="760" alt="LensDeck home screen"><br>
+  <sub>The home screen: everything one click away, with live glasses status.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/virtual-desktop.png" width="480" alt="A virtual screen floating in front of you"><br>
+  <img src="docs/controls.png" width="640" alt="Virtual Desktop control bar"><br>
+  <sub>Floating work screens (one eye shown) and their control bar.</sub>
+</p>
+
+## 🚀 Quick start
+
+1. **[Download LensDeck](https://github.com/Mr70da/LensDeck/releases/latest)**, unzip it and drag it to Applications.
+   The first time, **right‑click → Open → Open** (free app, no paid Apple signature).
+2. **Plug in your glasses** and make sure they're an *extended* display (System Settings › Displays).
+3. Open LensDeck — the **Setup Guide** checks everything for you. Then pick a movie, open YouTube and
+   press **Watch in VR**, or start the **Virtual Desktop**.
+
+Optional, for YouTube downloads and MKV files: `brew install yt-dlp ffmpeg`.
+
+## Requirements
+
+- A Mac with macOS 13 Ventura or newer (Apple silicon or Intel)
+- **RayNeo Air** glasses (made for the Air 4 Pro; other Air models should work). Other USB-C
+  glasses work as a 3D screen, but without head tracking and the automatic 2D/3D switch.
+- A USB-C port or cable that carries video (Thunderbolt/USB4 ports on Macs do)
+- Optional: [Homebrew](https://brew.sh) with `yt-dlp` (YouTube) and `ffmpeg` (MKV and other formats)
+
+## Install
+
+### Download (easiest)
+1. Download `LensDeck-x.y.z.zip` from the [**Releases**](https://github.com/Mr70da/LensDeck/releases/latest) page and double-click it.
+2. Drag **LensDeck** to your Applications folder.
+3. The first time, **right-click the app → Open → Open**. (It's a free app without a paid Apple
+   developer signature, so macOS asks once.) If macOS says the app "is damaged", run
+   `xattr -dr com.apple.quarantine "/Applications/LensDeck.app"` in Terminal.
+
+### Build it yourself
+```bash
+xcode-select --install          # Apple's command line tools, once
+git clone https://github.com/Mr70da/LensDeck.git && cd LensDeck
+./build.sh                      # makes "LensDeck.app" in this folder
+```
+
+### Optional tools
+```bash
+brew install yt-dlp ffmpeg
+```
+YouTube needs `yt-dlp`. `ffmpeg` is only needed for MKV, AVI, WebM and similar files — MP4 and
+MOV play without it. The app finds them wherever Homebrew put them.
+
+## First steps
+
+1. **Plug the glasses into the Mac** with their USB-C cable.
+2. In **System Settings › Displays**, make sure the glasses are an *extended* display, not a mirror.
+3. Open LensDeck. The **Setup Guide** checks each of these for you (and shows up again from Help › Setup Guide).
+4. Click **Open Movie**, or drop a movie on the window. A 3D movie switches the glasses to 3D and
+   goes full screen on them.
+
+That's it. Everything else is on the home screen, in **Settings (⌘,)** and in **Help › Keyboard Shortcuts (⌘/)**.
+
+## Using it
+
+### Movies
+The 3D format is guessed from the file name (`HSBS`, `SBS`, `OU`, `TAB`…) and the picture size.
+If it looks wrong, press **M** to try the next format.
+
+| Key | |
+|---|---|
+| Space or click | Play / pause |
+| ← → / ↓ ↑ | 10 seconds / 1 minute |
+| M | Format: Half SBS → Full SBS → Half TB → Full TB → 2D |
+| [ ] \ | 3D depth closer / farther / normal |
+| S | Swap eyes (if the depth looks inside-out) |
+| Drag · scroll · 0 | Move · zoom · reset the picture |
+| 3 · F · D | Glasses 2D/3D · full screen · next screen |
+| Esc ×3 or Q ×3 | Quit (three presses, so a stray key doesn't end your movie) |
+
+MKV, WebM, AVI and TS files are repackaged to MP4 the first time you open them (no quality loss
+for H.264/HEVC; DTS/TrueHD/FLAC/Opus audio becomes AAC). The last 3 are kept in
+`~/Library/Caches/LensDeck` so they open instantly next time.
+
+### 180° and 360° video
+Files with 180°/360° metadata (VR cameras, YouTube downloads) are recognised automatically, and
+so are names containing `360`, `VR180`, `180` or `EAC`. Press **V** to pick the layout yourself,
+**R** to recenter, **− / =** to zoom.
+
+### YouTube
+**YouTube** on the home screen (or ⌘B) opens YouTube in the app's browser. On a video page you get two buttons:
+
+- **Watch in VR** (⌘Return) — starts right away, like the YouTube app on a VR headset. YouTube's own
+  stream is drawn around you on the glasses: 360° videos all around, VR180 as a half sphere in front
+  of you, and every other video on a big cinema screen (3D side-by-side and top-bottom videos in real
+  3D). The layout is detected automatically from YouTube's own video data; **V** or the Layout button
+  switches it. Note: YouTube sends VR180 to browsers as one picture, so it's 180° but not 3D here — for
+  VR180 in 3D use **Download**, which gets both eyes.
+- **Download** (⌥⌘Return) — fetches the best version your Mac can play (up to 8K for VR180) and plays
+  it in the app's player: sharper, and works offline. The last 5 are kept in
+  `~/Library/Caches/LensDeck/YouTube`. Only download videos you have the right to watch offline.
+
+While in VR the video streams at the best quality it has (4K for a 4K video, 8K where YouTube offers
+it in VP9). Move the mouse and a control bar like YouTube's appears in front of you: seek bar, play/pause,
+**quality** (up to 8K when YouTube offers it), **speed**, layout, zoom, recenter and Exit VR. Point
+with the mouse and click. It hides itself after 3 seconds while the video plays.
+
+| In "Watch in VR" | |
+|---|---|
+| Move the mouse · click | Show the control bar · press a button |
+| Drag | Look around (360°/180°) without turning your head · double-click resets |
+| C | Quality menu |
+| Space / K or click | Play / pause |
+| ← → (J L) · ↓ ↑ | 10 seconds · 1 minute |
+| V | Layout: 360° (flat map, cubemap, 2D/3D), 180° (2D, 3D side-by-side, 3D top-bottom), cinema screen 2D / 3D |
+| N | Next video |
+| Scroll or = / − | Zoom (in to 4×, out to ¼× for a much wider view) |
+| R · Esc | Recenter · back to the page |
+
+### Web browser and VR websites
+A full browser with a favorites bar, smart address bar (an address, or words to search), find in
+page (⌘F), page zoom and more. Sites built for VR headsets show their **Enter VR** button; try
+the *WebXR Samples* favorite.
+
+| In VR | |
+|---|---|
+| Mouse | Aim the hand controller · click = trigger · right-click = grip · Tab = other hand |
+| W A S D · arrows | Thumbsticks (walk · turn) |
+| Space / Shift | A / B buttons |
+| Scroll or = / − | Zoom |
+| [ / ] | Eye distance (IPD) |
+| R · Esc | Recenter · leave VR |
+
+### Virtual Desktop
+**Virtual Desktop** on the home screen (⇧⌘D) adds 1–3 screens that macOS treats as real
+monitors: screen 1 in front of you, screen 2 on the right, screen 3 on the left. Move the pointer
+up from your Mac's screen onto screen 1 and drag windows there. Swipes, Mission Control and ⌘Tab
+work as usual.
+
+The first time, macOS asks for **Screen Recording** permission (System Settings › Privacy &
+Security › Screen & System Audio Recording) — the app needs it to show those screens on the glasses.
+Turn on LensDeck, then reopen it.
+
+A control bar at the top of screen 1 has everything, and these shortcuts work in any app:
+
+| Shortcut | |
+|---|---|
+| ⌃⌥R | Recenter |
+| ⌃⌥= / ⌃⌥− | Screens closer / farther |
+| ⌃⌥. / ⌃⌥, | Screens bigger / smaller |
+| ⌃⌥] / ⌃⌥[ | Head speed: small head turns switch screens / calmer |
+| ⌃⌥S | Steadiness: responsive → steady → very steady |
+| ⌃⌥T | Head tracking: look around → left/right only → up/down only → fixed |
+| ⌃⌥P | Pin the screen you look at to your view |
+| ⌃⌥M · ⌃⌥G | Mouse to the screen you look at · mouse follows your eyes on/off |
+| ⌃⌥Q | Leave |
+
+**Tip for work:** choose *Left/right only* and *Steady*. Screens stay at eye level, don't shake,
+and looking down at the keyboard doesn't move them. The settings (⚙︎) also let you give each
+screen any shape — ultrawide 21:9, super-wide 32:9, portrait or your own size.
+
+### Volume
+⌘↑ / ⌘↓ change the volume up to **200%** (⌥⌘↓ mutes). Boosted sound is softly limited instead of
+crackling. It applies to movies, YouTube and web pages. In 3D mode macOS moves the Mac's sound to its
+own speakers; LensDeck keeps its sound on the glasses (headphones and AirPods are left alone).
+
+## Troubleshooting
+
+<details>
+<summary><b>The glasses show the same picture as my Mac</b></summary>
+They're mirrored. System Settings › Displays › select the glasses › "Use as: Extended display".
+</details>
+
+<details>
+<summary><b>The movie is squeezed or shows two pictures side by side</b></summary>
+The glasses are in 2D, or the format guess is wrong. Press <b>3</b> to switch the glasses to 3D and
+<b>M</b> to cycle formats. If the depth looks inside-out, press <b>S</b>.
+</details>
+
+<details>
+<summary><b>"Glasses not connected" although the picture works</b></summary>
+Head tracking and the 2D/3D switch go over USB. Some hubs and adapters pass only video; plug the
+glasses straight into the Mac.
+</details>
+
+<details>
+<summary><b>The view slowly turns by itself</b></summary>
+Leave the glasses still on a table for a few seconds after plugging them in: the app measures the
+motion sensor's tiny error and remembers it. Press <b>R</b> (or ⌃⌥R) to recenter.
+</details>
+
+<details>
+<summary><b>Virtual Desktop screens are black</b></summary>
+Screen Recording isn't allowed yet: turn on LensDeck in System Settings › Privacy & Security ›
+Screen & System Audio Recording and reopen the app.
+</details>
+
+<details>
+<summary><b>YouTube says "needs yt-dlp", or MKV files don't open</b></summary>
+Run <code>brew install yt-dlp ffmpeg</code>. Settings › Tools shows what the app found.
+</details>
+
+<details>
+<summary><b>I can't find the app's window</b></summary>
+Click LensDeck in the Dock, or press <b>⌘1</b> (Window › Bring Window Back to the Mac). The window
+comes to the front on the Mac's screen, fully visible.
+</details>
+
+<details>
+<summary><b>No sound in 3D</b></summary>
+macOS switches the Mac's output when the glasses enter 3D. LensDeck routes its own sound to the
+glasses; for other apps pick the glasses in Control Center › Sound.
+</details>
+
+## How it works
+
+- **3D switch and head tracking:** the RayNeo glasses take simple USB HID commands (3D 3840×1080 on/off)
+  and send their motion sensor at 500 Hz. A complementary filter turns that into head orientation and
+  learns the gyro's drift while you're still.
+- **Movies:** AVFoundation plays the file once; two layers show each eye's half, cropped and scaled.
+- **180°/360°:** SceneKit renders a sphere (or YouTube's cubemap, or VR180's half sphere) once per eye
+  from the decoded video frames, turned by your head.
+- **WebXR:** a small script gives web pages `navigator.xr` with a stereo headset, head pose and two
+  emulated controllers; the page draws both eyes side by side.
+- **Virtual Desktop:** macOS's virtual display support creates the extra screens, ScreenCaptureKit
+  streams them, and SceneKit draws them as panels in 3D with a one-euro filter for steady text.
+
+Code tour and how to contribute: [CONTRIBUTING.md](CONTRIBUTING.md). What's next: [ROADMAP.md](ROADMAP.md).
+
+## Privacy
+
+LensDeck has no accounts, no analytics and sends nothing anywhere. Web pages you open in its
+browser are loaded like in Safari, and YouTube videos are downloaded by yt-dlp straight from YouTube.
+Screen Recording is used only to show your virtual screens on the glasses; nothing is saved.
+
+## 💜 Support the project
+
+If LensDeck makes your glasses more fun, **⭐ star the repo** — it helps other glasses owners find it.
+Bugs and ideas are welcome in [Issues](https://github.com/Mr70da/LensDeck/issues); pull requests too
+(see [CONTRIBUTING.md](CONTRIBUTING.md)).
+
+## Credits and license
+
+MIT License — see [LICENSE](LICENSE).
+
+- RayNeo USB protocol: [rayneo-pin](https://github.com/Fuut4/rayneo-pin) by Fuut4 (MIT)
+- YouTube downloads: [yt-dlp](https://github.com/yt-dlp/yt-dlp) · format conversion: [FFmpeg](https://ffmpeg.org)
+
+LensDeck is an independent project, not affiliated with or endorsed by RayNeo, TCL, YouTube or
+Apple. The Virtual Desktop uses a macOS interface Apple doesn't document; a future macOS update
+could change it.

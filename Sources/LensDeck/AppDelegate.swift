@@ -1,0 +1,1261 @@
+import AppKit
+import simd
+import AVFoundation
+import UniformTypeIdentifiers
+
+/// The player window: a normal macOS window (⌘Tab, move, resize, minimize, full screen).
+final class PlayerWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    let player = AVPlayer()
+    var window: PlayerWindow!
+    var stereoView: StereoView!
+    var vrView: VRView!
+    private var container: NSView!
+    private var browser: BrowserView?
+    private var home: HomeView!
+    private var homeVisible: Bool { home?.superview != nil }
+    private var browsing = false
+    private let headTracker = HeadTracker()
+    private var fetcher: YouTubeFetcher?
+    /// Set when a YouTube video tells us its layout; overrides the file-name guess.
+    private var forcedVR: VRMode?
+    private var forcedStereo: StereoMode?
+    private var displayName: String?
+    /// 360/180 layout of the current video, nil for normal (flat or 3D) movies.
+    private var vrMode: VRMode? { didSet { applyVR() } }
+
+    private var currentURL: URL?
+    private var pendingURL: URL?
+    private var didGuessMode = false
+    /// Where the window should go once the current full-screen exit finishes.
+    private var pendingMove: (screen: NSScreen, fullScreen: Bool)?
+    /// A 3D/360 movie puts the window full screen on the glasses once; after that it stays where you put it.
+    private var presentedCurrentMovie = false
+    private var wantGlassesWhenReady = false
+    // WebXR in the browser
+    private var xrActive = false
+    private var xrWasFullScreen = false
+    /// Where the window was before VR (screen and frame), to put it back there afterwards.
+    private var xrWindowBefore: (screenID: CGDirectDisplayID?, frame: NSRect)?
+    private var xrAudioOnGlasses = false
+    private var pointerLocked = false
+    // Virtual desktop
+    private var workspace: Workspace?
+    /// The glasses' picture while the virtual desktop runs (not a full-screen Space: see GlassesOutputWindow).
+    private var outputWindow: GlassesOutputWindow?
+    private var mainWindowHidden = false
+    /// 0…2 (1 = 100%); above 1 is boosted by AudioBoost. Remembered between launches.
+    private var volume: Float = UserDefaults.standard.object(forKey: "volume") as? Float ?? 1
+    private var volumeBeforeMute: Float = 1
+    private var mouseMonitor: Any?
+    private var sizeObs: NSKeyValueObservation?
+    private var statusObs: NSKeyValueObservation?
+    private var keyMonitor: Any?
+    private var signalSources: [DispatchSourceSignal] = []
+    private let glasses = Glasses()
+    private var weSwitchedTo3D = false
+    private var remuxer: Remuxer?
+    private var quitPresses: [Date] = []
+
+    /// Quit after three presses of Esc or Q within 2 seconds, so a stray key doesn't end the movie.
+    private func quitKeyPressed(_ key: String) {
+        let now = Date()
+        quitPresses = quitPresses.filter { now.timeIntervalSince($0) < 2 } + [now]
+        let left = 3 - quitPresses.count
+        if left <= 0 {
+            NSApp.terminate(nil)
+        } else {
+            stereoView.flash("Press \(key) \(left) more time\(left == 1 ? "" : "s") to quit", duration: 2)
+        }
+    }
+
+    private let helpText = "Space play/pause · ←/→ 10s · ↑/↓ 1min · M format · V 360/180 · R recenter · −/= zoom · S swap eyes · [ ] depth\n⌘↑/⌘↓ volume (to 200%) · ⌥⌘↓ mute · Drag move · scroll zoom · double-click/0 reset · F full screen · D next screen · B browse YouTube · 3 glasses 2D/3D · O open · Esc/Q ×3 quit"
+
+    // MARK: Launch
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        buildMenu()
+
+        AudioBoost.apply(volume: volume, to: player)
+        player.appliesMediaSelectionCriteriaAutomatically = false   // no burned-in subtitles across both eyes
+
+        stereoView = StereoView(player: player)
+        stereoView.onOpenURL = { [weak self] in self?.open($0) }
+        stereoView.onClick = { [weak self] in
+            guard let self, !self.browsing else { return }           // clicks belong to the web page
+            if self.player.currentItem == nil {
+                self.stereoView.flash("Press O to open a movie, or B to browse YouTube and VR websites", duration: 3)
+            } else {
+                self.togglePlay()
+            }
+        }
+        stereoView.depthShift = CGFloat(UserDefaults.standard.double(forKey: "depthShift"))
+        stereoView.swapEyes = Settings.swapEyes
+        stereoView.onDrag = { [weak self] dx, dy in
+            guard let self else { return }
+            if self.vrMode != nil {
+                self.vrView.dragYaw += Float(dx) * 0.004      // drag the world: right drag turns the view left
+                self.vrView.dragPitch = max(-1.4, min(1.4, self.vrView.dragPitch - Float(dy) * 0.004))
+            } else {
+                // Move the movie picture; in a 3D window each eye is half the width, so follow the mouse 1:1.
+                self.stereoView.panOffset.x += dx
+                self.stereoView.panOffset.y += dy
+            }
+        }
+        stereoView.onZoom = { [weak self] amount in
+            guard let self else { return }
+            if self.vrMode != nil {
+                self.vrView.fieldOfView = min(max(self.vrView.fieldOfView * (1 - amount), 30), 100)
+            } else {
+                self.stereoView.zoom = min(max(self.stereoView.zoom * (1 + amount), 0.3), 4)
+            }
+        }
+        stereoView.onDoubleClick = { [weak self] in self?.resetView() }
+
+        vrView = VRView(player: player)
+        vrView.headTracker = headTracker
+        vrView.fieldOfView = CGFloat(Settings.vrFieldOfView)
+        vrView.swapEyes = Settings.swapEyes
+        vrView.isHidden = true
+        container = NSView()
+        container.wantsLayer = true
+        container.layer?.backgroundColor = NSColor.black.cgColor
+        for v in [vrView!, stereoView!] as [NSView] {
+            v.autoresizingMask = [.width, .height]
+            container.addSubview(v)
+        }
+
+        window = PlayerWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 720),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered, defer: false)
+        window.title = "LensDeck"
+        window.backgroundColor = .black
+        window.isReleasedWhenClosed = false
+        window.collectionBehavior = [.managed, .fullScreenPrimary]
+        window.contentMinSize = NSSize(width: 480, height: 270)
+        window.delegate = self
+        home = HomeView(frame: .zero)
+        home.autoresizingMask = [.width, .height]
+        home.onAction = { [weak self] in self?.homeAction($0) }
+        window.contentView = container
+        vrView.frame = container.bounds
+        stereoView.frame = container.bounds
+        if !window.setFrameUsingName("PlayerWindow") { window.center() }   // last size and place
+        window.setFrameAutosaveName("PlayerWindow")
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(stereoView)
+        NSApp.activate(ignoringOtherApps: true)
+
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
+                                               name: NSApplication.didChangeScreenParametersNotification, object: nil)
+
+        // Quit cleanly (glasses back to 2D) when stopped from Terminal, by logout, or by `kill`.
+        for sig in [SIGTERM, SIGINT, SIGHUP] {
+            signal(sig, SIG_IGN)
+            let src = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            src.setEventHandler { NSApp.terminate(nil) }
+            src.resume()
+            signalSources.append(src)
+        }
+
+        window.acceptsMouseMovedEvents = true
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel]
+        ) { [weak self] event in
+            guard let self, self.xrActive, let b = self.browser else { return event }
+            if event.type == .scrollWheel {
+                let dy = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 10
+                if dy != 0 { b.showXRMessage(String(format: "Zoom %.2f×", b.zoomXR(by: 1 + dy * 0.004))) }
+                return nil
+            }
+            b.addAim(dx: event.deltaX, dy: event.deltaY)
+            return event
+        }
+        AudioRouting.observeChanges { [weak self] in self?.routeAudio() }
+        // Track the head from launch: while the glasses lie still the gyro's error gets measured,
+        // so 360 video and VR don't drift sideways later.
+        headTracker.start()
+        routeAudio()
+
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            return self.handleKey(event) ? nil : event
+        }
+
+        NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged), name: Settings.changed, object: nil)
+        // Home's status chips (glasses, head tracking) follow what's plugged in.
+        let homeTimer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
+            guard let self, self.homeVisible, NSApp.isActive else { return }
+            self.refreshHome()
+        }
+        RunLoop.main.add(homeTimer, forMode: .common)
+        if !Settings.setupDone {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.showSetupGuide(nil) }
+        }
+
+        if let url = pendingURL {
+            pendingURL = nil
+            open(url)
+        } else {
+            showHome()
+        }
+        announceScreen()
+    }
+
+    /// Finder "Open With", or dropping a file on the Dock icon.
+    func application(_ sender: NSApplication, open urls: [URL]) {
+        guard let url = urls.first else { return }
+        if stereoView == nil { pendingURL = url } else { open(url) }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        // Always hand the glasses back in 2D: a 3D desktop is unusable, and they may have been
+        // left in 3D by an earlier run that didn't get to clean up.
+        if glasses.isConnected, weSwitchedTo3D || glassesIn3D() { glasses.setMode3D(false) }
+        lockPointer(false)   // never leave the Mac's pointer frozen
+        workspace?.stop()     // remove the virtual screens (their windows go back to the Mac's screen)
+        remuxer?.cancel()
+        fetcher?.cancel()
+        headTracker.stop()
+    }
+
+    // MARK: Audio
+
+    /// In 3D, macOS moves the Mac's output to its built-in speakers and gives the glasses a new audio
+    /// device. If you were listening on the glasses (or macOS fell back to the speakers), keep sound on
+    /// the glasses' current device. Headphones/AirPods are left alone. In 2D, use the Mac's normal output.
+    private func routeAudio() {
+        var target: String?
+        if glassesIn3D(), let glassesAudio = AudioRouting.glassesDevice(screenName: glassesScreen()?.localizedName) {
+            let current = AudioRouting.defaultOutput()
+            if current == nil || current!.builtIn || current!.id == glassesAudio.id { target = glassesAudio.uid }
+        }
+        if player.audioOutputDeviceUniqueID != target { player.audioOutputDeviceUniqueID = target }
+        // Web pages can't be routed per app, so during WebXR the Mac's output follows the glasses
+        // (macOS moves it to the speakers in 3D). It moves back by itself when the glasses return to 2D.
+        if xrActive, xrAudioOnGlasses, glassesIn3D(),
+           let g = AudioRouting.glassesDevice(screenName: glassesScreen()?.localizedName),
+           AudioRouting.defaultOutput()?.id != g.id {
+            AudioRouting.setDefaultOutput(g.id)
+        }
+    }
+
+    // MARK: Screens
+
+    private func glassesIn3D() -> Bool {
+        NSScreen.screens.contains { $0.frame.width / max($0.frame.height, 1) >= 3 }
+    }
+
+    private func toggleGlasses3D() {
+        guard glasses.isConnected else {
+            stereoView.flash("Glasses not found over USB — plug them into the Mac directly.", duration: 4)
+            return
+        }
+        let to3D = !glassesIn3D()
+        if glasses.setMode3D(to3D) {
+            weSwitchedTo3D = to3D
+            stereoView.flash(to3D ? "Switching glasses to 3D…" : "Switching glasses to 2D…")
+        } else {
+            stereoView.flash("Couldn't send the 2D/3D command to the glasses.", duration: 4)
+        }
+    }
+
+    private func glassesScreen() -> NSScreen? {
+        let virtual = Set(workspace?.displays.map(\.displayID) ?? [])
+        let screens = NSScreen.screens.filter { !virtual.contains($0.displayID) && !$0.localizedName.hasPrefix("Glasses Screen") }
+        if let s = screens.first(where: { $0.localizedName.localizedCaseInsensitiveContains("rayneo") }) { return s }
+        if let s = screens.first(where: { $0.frame.width / $0.frame.height >= 3 }) { return s }   // 3840x1080
+        if screens.count > 1 { return screens[1] }   // any external display
+        return nil
+    }
+
+    private var isFullScreen: Bool { window.styleMask.contains(.fullScreen) }
+
+    private func relayout() {
+        stereoView.relayout()
+        vrView?.needsLayout = true
+    }
+
+    /// Puts the window on `screen`, in macOS full screen there or as a normal window.
+    private func show(on screen: NSScreen, fullScreen: Bool) {
+        if isFullScreen {
+            if window.screen == screen {
+                if !fullScreen { window.toggleFullScreen(nil) }
+                return
+            }
+            pendingMove = (screen, fullScreen)   // leave full screen first; windowDidExitFullScreen continues
+            window.toggleFullScreen(nil)
+            return
+        }
+        var moved = false
+        if window.screen != screen {
+            let v = screen.visibleFrame
+            let w = min(window.frame.width, v.width), h = min(window.frame.height, v.height)
+            window.setFrame(NSRect(x: v.midX - w / 2, y: v.midY - h / 2, width: w, height: h), display: true)
+            moved = true
+        }
+        guard fullScreen else { return }
+        // macOS ignores a full-screen request made while the window is still settling on its new screen.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (moved ? 0.4 : 0)) { [weak self] in
+            guard let self, !self.isFullScreen else { return }
+            self.window.toggleFullScreen(nil)
+        }
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        guard let move = pendingMove else { return }
+        pendingMove = nil
+        DispatchQueue.main.async { self.show(on: move.screen, fullScreen: move.fullScreen) }
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) { announceScreen() }
+
+    @objc func moveToNextScreen(_ sender: Any?) {
+        let screens = NSScreen.screens
+        guard screens.count > 1 else { stereoView.flash("Only one screen — set the glasses to Extend, not Mirror", duration: 3); return }
+        let current = window.screen.flatMap { screens.firstIndex(of: $0) } ?? 0
+        show(on: screens[(current + 1) % screens.count], fullScreen: isFullScreen)
+    }
+
+    /// Full screen on the glasses, once per 3D/360 movie (you can leave with F or the green button).
+    private func presentOnGlasses() {
+        guard !presentedCurrentMovie, let g = glassesScreen(), g.frame.width / g.frame.height >= 3 else { return }
+        presentedCurrentMovie = true
+        if window.screen == g, isFullScreen { return }
+        show(on: g, fullScreen: true)
+    }
+
+    @objc private func screensChanged() {
+        // Fires when the glasses switch 2D <-> 3D (1920x1080 <-> 3840x1080) or get plugged in.
+        relayout()
+        refitOutputWindow()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.refitOutputWindow() }
+        if homeVisible { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.refreshHome() } }
+        routeAudio()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self else { return }
+            self.relayout()
+            self.routeAudio()
+            if !self.xrActive, self.workspace == nil, !self.isFullScreen, self.window.isVisible,
+               !NSScreen.screens.contains(where: { $0.visibleFrame.intersection(self.window.frame).height >= 60 }) {
+                self.bringWindowBack(to: self.window.screen ?? NSScreen.screens.first)   // fell off every screen
+            }
+            if self.wantGlassesWhenReady, self.glassesIn3D() {
+                self.wantGlassesWhenReady = false
+                self.presentOnGlasses()
+            } else {
+                self.announceScreen()
+            }
+        }
+    }
+
+    private func announceScreen() {
+        guard let s = window.screen else { return }
+        if stereoView.isStereoScreen {
+            stereoView.flash("\(s.localizedName): 3D (\(Int(s.frame.width))×\(Int(s.frame.height)))")
+        } else if player.currentItem != nil, stereoView.mode != .flat || vrMode != nil {
+            stereoView.flash("Window preview — left eye only.\nF full screen · D move to the glasses · 3 glasses 2D/3D", duration: 4)
+        }
+    }
+
+    // MARK: Playback
+
+    @objc func openDocument(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.movie, .audiovisualContent]
+            + Remuxer.extensions.compactMap { UTType(filenameExtension: $0) }
+        panel.allowsMultipleSelection = false
+        let result = panel.runModal()
+        if result == .OK, let url = panel.url { open(url) }
+    }
+
+    func open(_ url: URL) {
+        open(url, vr: nil, stereo: nil, name: nil)
+    }
+
+    private func open(_ url: URL, vr: VRMode?, stereo: StereoMode?, name: String?) {
+        if workspace != nil { stopWorkspace(showHome: false) }
+        hideHome()
+        if browsing { closeBrowser(showHomeIfIdle: false) }
+        // Our own recent list (macOS's recent documents skips types like MKV); newest first, 8 kept.
+        var recent = UserDefaults.standard.stringArray(forKey: "recentMovies") ?? []
+        recent.removeAll { $0 == url.path }
+        UserDefaults.standard.set(Array(([url.path] + recent).prefix(8)), forKey: "recentMovies")
+        remuxer?.cancel()
+        remuxer = nil
+        forcedVR = vr
+        forcedStereo = stereo
+        displayName = name
+        presentedCurrentMovie = false
+        stereoView.panOffset = .zero
+        stereoView.zoom = 1
+        window.title = name ?? url.lastPathComponent
+        // Local files from VR cameras and YouTube downloads can carry 180/360 metadata themselves.
+        if vr == nil, stereo == nil, !Remuxer.needsRemux(url),
+           let info = SphericalInfo.read(url), !info.projection.isEmpty {
+            forcedVR = info.vrMode
+        }
+        currentURL = url
+        didGuessMode = false
+        NSDocumentController.shared.noteNewRecentDocumentURL(url)
+
+        guard Remuxer.needsRemux(url) else { return play(url) }
+        if let cached = Remuxer.cached(url) { return play(cached) }
+
+        player.replaceCurrentItem(with: nil)
+        let name = url.lastPathComponent
+        stereoView.flash("Preparing \(name)…", duration: 600)
+        let r = Remuxer()
+        remuxer = r
+        r.convert(url, progress: { [weak self] pct in
+            guard let self, self.remuxer === r else { return }
+            self.stereoView.flash("Preparing \(name)… \(Int(pct * 100))%\n(first time only — no quality loss)", duration: 600)
+        }, completion: { [weak self] result in
+            guard let self, self.remuxer === r else { return }
+            self.remuxer = nil
+            switch result {
+            case .success(let mp4): self.play(mp4)
+            case .failure(let error):
+                self.stereoView.flash(error.localizedDescription, duration: 10)
+                self.showHomeLater()
+            }
+        })
+    }
+
+    /// `url` is what AVFoundation plays; `currentURL` stays the original file (its name drives the format guess).
+    private func play(_ url: URL) {
+        let item = AVPlayerItem(asset: AVURLAsset(url: url))
+        sizeObs = item.observe(\.presentationSize, options: [.initial, .new]) { [weak self] item, _ in
+            let size = item.presentationSize
+            DispatchQueue.main.async { self?.videoSizeChanged(size) }
+        }
+        statusObs = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            DispatchQueue.main.async {
+                self?.stereoView.flash("Can't play this file.\n\(item.error?.localizedDescription ?? "")", duration: 8)
+            }
+        }
+
+        AudioBoost.attach(to: item)
+        player.replaceCurrentItem(with: item)
+        routeAudio()
+        player.play()
+        NSCursor.setHiddenUntilMouseMoves(true)
+    }
+
+    private func videoSizeChanged(_ size: CGSize) {
+        guard size.width > 0, size.height > 0 else { return }
+        stereoView.videoSize = size
+        if !didGuessMode, let url = currentURL {
+            didGuessMode = true
+            let name = displayName ?? url.lastPathComponent
+            if let vr = forcedVR ?? (forcedStereo == nil ? VRMode.guess(fileName: name, size: size) : nil) {
+                vrMode = vr
+                stereoView.flash("\(name)\n\(vr.name) · \(Int(size.width))×\(Int(size.height)) · turn your head to look around · R recenter · V to change", duration: 5)
+            } else {
+                vrMode = nil
+                stereoView.mode = forcedStereo ?? StereoMode.guess(fileName: name, size: size)
+                stereoView.flash("\(name)\n\(stereoView.mode.rawValue) · \(Int(size.width))×\(Int(size.height)) · press M to change", duration: 4)
+            }
+            switchGlassesTo3DIfNeeded()
+        }
+    }
+
+    /// Only once a 3D movie actually starts: put the glasses into 3D (3840x1080).
+    /// screensChanged() then moves the window onto them. 2D movies leave the glasses alone.
+    private func switchGlassesTo3DIfNeeded() {
+        guard player.currentItem != nil, stereoView.mode != .flat || vrMode != nil else { return }
+        guard Settings.autoGlasses3D else { if glassesIn3D() { presentOnGlasses() }; return }
+        if glassesIn3D() { presentOnGlasses(); return }
+        guard glasses.isConnected, !presentedCurrentMovie else { return }
+        if glasses.setMode3D(true) {
+            weSwitchedTo3D = true
+            wantGlassesWhenReady = true   // screensChanged() moves the window once the glasses report 3840x1080
+        }
+    }
+
+    // MARK: 360 / 180
+
+    private func applyVR() {
+        vrView.mode = vrMode
+        vrView.swapEyes = stereoView.swapEyes
+        vrView.isHidden = vrMode == nil
+        stereoView.vrActive = vrMode != nil
+        guard vrMode != nil else { return }
+        headTracker.start()
+        vrView.resetDrag()
+        // Straight ahead = wherever you look once the tracker has settled.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.headTracker.recenter() }
+    }
+
+    private func cycleVR() {
+        let all = VRMode.all
+        if let m = vrMode, let i = all.firstIndex(of: m) {
+            vrMode = i + 1 < all.count ? all[i + 1] : nil
+        } else {
+            vrMode = all[0]
+        }
+        stereoView.flash(vrMode.map { "360/180: \($0.name)" } ?? "360/180 off · \(stereoView.mode.rawValue)")
+        switchGlassesTo3DIfNeeded()
+    }
+
+    /// Picture back to the middle at normal size (360: straight ahead).
+    private func resetView() {
+        if vrMode != nil { recenterView(); return }
+        stereoView.panOffset = .zero
+        stereoView.zoom = 1
+        stereoView.flash("Picture reset", duration: 1)
+    }
+
+    private func recenterView() {
+        headTracker.recenter()
+        vrView.resetDrag()
+        stereoView.flash(headTracker.isActive ? "Recentered" : "Recentered · no head tracking (glasses not on USB)", duration: 1.5)
+    }
+
+    private func zoom(_ delta: CGFloat) {
+        vrView.fieldOfView = min(max(vrView.fieldOfView + delta, 30), 100)
+        Settings.vrFieldOfView = Double(vrView.fieldOfView)
+        stereoView.flash("Field of view \(Int(vrView.fieldOfView))°", duration: 1.2)
+    }
+
+    // MARK: YouTube
+
+    @objc func toggleBrowser(_ sender: Any?) {
+        browsing ? closeBrowser() : openBrowser()
+    }
+
+    private func openBrowser() {
+        if workspace != nil { stopWorkspace(showHome: false) }
+        hideHome()
+        player.pause()
+        // Web pages need the normal 2D screen; 3D would stretch them across both eyes.
+        if glasses.isConnected, glassesIn3D(), glasses.setMode3D(false) { weSwitchedTo3D = false }
+        let b = browser ?? BrowserView(frame: container.bounds)
+        if browser == nil {
+            b.autoresizingMask = [.width, .height]
+            b.onWatch = { [weak self] id, hint in self?.watchYouTube(id: id, hint: hint) }
+            b.onClose = { [weak self] in self?.closeBrowser() }
+            b.onXRStart = { [weak self] done in self?.startWebXR(done) ?? done("app closed") }
+            b.onXREnd = { [weak self] in self?.endWebXR() }
+            b.onXRRecenter = { [weak self] in self?.headTracker.recenter() }
+            b.webVolume = volume
+            b.poseProvider = { [weak self] in self?.headTracker.orientation ?? simd_quatf(ix: 0, iy: 0, iz: 0, r: 1) }
+            browser = b
+        }
+        b.frame = container.bounds
+        b.resumeMedia()
+        container.addSubview(b)
+        browsing = true
+        NSCursor.unhide()
+        b.focus()
+    }
+
+    // MARK: WebXR
+
+    /// A page entered VR: glasses to 3D, window full screen on them, head tracking on.
+    /// `done` answers the page once the glasses show 3840x1080 (or after a few seconds regardless).
+    private func startWebXR(_ done: @escaping (String?) -> Void) {
+        xrActive = true
+        xrWasFullScreen = isFullScreen
+        xrWindowBefore = (window.screen?.displayID, window.frame)
+        xrAudioOnGlasses = AudioRouting.defaultOutput().map {
+            $0.id == AudioRouting.glassesDevice(screenName: glassesScreen()?.localizedName)?.id
+        } ?? false
+        headTracker.start()
+        NSCursor.setHiddenUntilMouseMoves(true)
+        if !glassesIn3D(), glasses.isConnected, glasses.setMode3D(true) { weSwitchedTo3D = true }
+
+        var waited = 0.0, moved = false
+        func check() {
+            guard xrActive else { return done("VR was cancelled") }
+            if let g = glassesScreen(), g.frame.width / g.frame.height >= 3, !moved {
+                moved = true
+                show(on: g, fullScreen: true)
+            }
+            let ready = window.frame.width / max(window.frame.height, 1) >= 3 && isFullScreen
+            if ready || waited >= 5 {
+                // Let the page's first frames land after the full-screen animation.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                    done(nil)
+                    self?.lockPointer(true)
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.headTracker.recenter() }
+                routeAudio()
+                return
+            }
+            waited += 0.25
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { check() }
+        }
+        check()
+    }
+
+    /// While in VR the mouse is a hand controller: the pointer is hidden and held in the middle of the
+    /// window (so it can't wander off the glasses), and its movement aims the laser instead.
+    private func lockPointer(_ on: Bool) {
+        guard on != pointerLocked else { return }
+        pointerLocked = on
+        if on {
+            let f = window.frame
+            if let main = NSScreen.screens.first {   // Quartz coordinates: origin top-left of the main screen
+                CGWarpMouseCursorPosition(CGPoint(x: f.midX, y: main.frame.maxY - f.midY))
+            }
+            CGAssociateMouseAndMouseCursorPosition(0)
+            NSCursor.hide()
+        } else {
+            CGAssociateMouseAndMouseCursorPosition(1)
+            NSCursor.unhide()
+        }
+    }
+
+    func applicationDidResignActive(_ notification: Notification) { lockPointer(false) }   // ⌘Tab away: pointer back
+    func applicationDidBecomeActive(_ notification: Notification) { if xrActive { lockPointer(true) } }
+
+    private func endWebXR() {
+        guard xrActive else { return }
+        xrActive = false
+        lockPointer(false)
+        if glasses.isConnected, glassesIn3D(), glasses.setMode3D(false) { weSwitchedTo3D = false }
+        if !xrWasFullScreen, isFullScreen { window.toggleFullScreen(nil) }
+        NSCursor.unhide()
+        returnWindowToGlasses(wasFullScreen: xrWasFullScreen) { [weak self] in self?.browser?.focus() }
+    }
+
+    /// After 3D: the glasses shrink back to 1920 wide and macOS leaves full screen slowly, so it can't put
+    /// the window back where it was: it landed on the glasses (below the Mac's screen, so it seemed to
+    /// vanish under the Dock) or under the menu bar. Wait until full screen has really ended and the
+    /// screens have settled (up to 6 s), then put the window back where it was before VR, in front.
+    private func returnWindowToGlasses(wasFullScreen wasFull: Bool, then: @escaping () -> Void) {
+        var waited = 0.0
+        func attempt() {
+            guard !xrActive, workspace == nil else { return }
+            let settled = wasFull || !isFullScreen
+            if !settled && waited < 6 {
+                waited += 0.25
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { attempt() }
+                return
+            }
+            if !wasFull && isFullScreen { window.toggleFullScreen(nil) }   // still stuck: try once more
+            DispatchQueue.main.asyncAfter(deadline: .now() + (settled ? 0.3 : 1.2)) { [weak self] in
+                guard let self, !self.xrActive, self.workspace == nil else { return }
+                // Back where it was before VR (usually the Mac's screen); else on the glasses.
+                if !wasFull, let before = self.xrWindowBefore,
+                   let screen = NSScreen.screens.first(where: { $0.displayID == before.screenID }),
+                   screen.visibleFrame.contains(before.frame) {
+                    self.window.setFrame(before.frame, display: true)
+                    self.bringWindowBack()
+                } else {
+                    self.bringWindowBack(to: wasFull ? nil : (self.glassesScreen() ?? NSScreen.screens.first))
+                }
+                self.xrWindowBefore = nil
+                then()
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { attempt() }
+    }
+
+    /// Shows the window in front on the desktop you're looking at, inside `screen`'s visible area (below
+    /// the menu bar, above the Dock). With no screen given it stays where it is if it's fully reachable.
+    private func bringWindowBack(to screen: NSScreen? = nil) {
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.collectionBehavior.insert(.moveToActiveSpace)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.unhide(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        if !isFullScreen {
+            let target = screen ?? window.screen ?? NSScreen.main ?? NSScreen.screens[0]
+            let v = target.visibleFrame, f = window.frame
+            let reachable = screen == nil && NSScreen.screens.contains { $0.visibleFrame.contains(f) }
+            if !reachable {
+                let w = min(max(f.width, 640), v.width), h = min(max(f.height, 400), v.height)
+                window.setFrame(NSRect(x: v.midX - w / 2, y: v.midY - h / 2, width: w, height: h), display: true)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.window.collectionBehavior.remove(.moveToActiveSpace)
+        }
+    }
+
+    /// Window › Bring Window Back (⌘1), and clicking the app in the Dock: the window on the Mac's screen.
+    @objc func bringWindowBackToMac(_ sender: Any?) {
+        guard workspace == nil else { return }
+        if isFullScreen, window.screen != NSScreen.screens.first { window.toggleFullScreen(nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.bringWindowBack(to: NSScreen.screens.first) }
+            return
+        }
+        bringWindowBack(to: isFullScreen ? nil : NSScreen.screens.first)
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard workspace == nil, !xrActive else { return true }
+        bringWindowBack()
+        return false
+    }
+
+    private func closeBrowser(showHomeIfIdle: Bool = true) {
+        browser?.endXR()
+        guard browsing, let b = browser else { return }
+        b.suspendMedia()
+        b.removeFromSuperview()
+        browsing = false
+        window.makeFirstResponder(stereoView)
+        if showHomeIfIdle, isIdle { showHome() }
+    }
+
+    /// Nothing playing, downloading or converting.
+    private var isIdle: Bool { player.currentItem == nil && fetcher == nil && remuxer == nil }
+
+    // MARK: Virtual desktop
+
+    @objc func toggleWorkspace(_ sender: Any?) { workspace == nil ? startWorkspace() : stopWorkspace() }
+
+    /// Extra screens floating in front of you on the glasses (see Workspace).
+    private func startWorkspace() {
+        guard workspace == nil else { return }
+        guard DisplayCapture.hasPermission || DisplayCapture.requestPermission() else {
+            askForScreenRecording()
+            return
+        }
+        if browsing { closeBrowser(showHomeIfIdle: false) }
+        hideHome()
+        player.pause()
+        let w = Workspace(headTracker: headTracker)
+        w.glassesDisplay = { [weak self] in self?.glassesScreen()?.displayID }
+        w.onExit = { [weak self] in self?.stopWorkspace() }
+        w.onError = { [weak self] msg in self?.workspace?.view.flash(msg, duration: 6) }
+        workspace = w
+        headTracker.start()
+        NSCursor.unhide()
+        w.start()
+
+        guard glasses.isConnected else {
+            // No glasses: a preview in this window.
+            w.view.frame = container.bounds
+            w.view.autoresizingMask = [.width, .height]
+            container.addSubview(w.view, positioned: .above, relativeTo: nil)
+            w.view.flash("Glasses not found over USB — showing a preview here", duration: 4)
+            return
+        }
+        if !glassesIn3D(), glasses.setMode3D(true) { weSwitchedTo3D = true }
+        // Out of the way: the glasses get their own window, and this one would only sit on the Mac's screen.
+        mainWindowHidden = !isFullScreen
+        if mainWindowHidden { window.orderOut(nil) }
+        // Once the glasses report 3840×1080 (or as they are, after a few seconds), cover them.
+        var waited = 0.0
+        func check() {
+            guard workspace === w else { return }
+            if let g = glassesScreen(), g.frame.width / g.frame.height >= 3 || waited >= 4 {
+                let out = GlassesOutputWindow(content: w.view, screen: g)
+                out.orderFrontRegardless()
+                outputWindow = out
+                return
+            }
+            waited += 0.25
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { check() }
+        }
+        check()
+    }
+
+    private func stopWorkspace(showHome goHome: Bool = true) {
+        guard let w = workspace else { return }
+        workspace = nil
+        w.stop()
+        w.view.removeFromSuperview()
+        outputWindow?.orderOut(nil)
+        outputWindow = nil
+        if glasses.isConnected, glassesIn3D(), glasses.setMode3D(false) { weSwitchedTo3D = false }
+        if mainWindowHidden {
+            mainWindowHidden = false
+            window.makeKeyAndOrderFront(nil)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        if goHome { showHome() }
+    }
+
+    /// Keeps the glasses' window covering the glasses when they switch 2D/3D.
+    private func refitOutputWindow() {
+        guard let out = outputWindow, let g = glassesScreen() else { return }
+        out.setFrame(g.frame, display: true)
+    }
+
+    private func askForScreenRecording() {
+        let a = NSAlert()
+        a.messageText = "Allow screen recording for LensDeck"
+        a.informativeText = "To show the virtual screens on the glasses, LensDeck needs Screen Recording permission.\n\nTurn on LensDeck in System Settings › Privacy & Security › Screen & System Audio Recording, then quit and reopen LensDeck."
+        a.addButton(withTitle: "Open System Settings")
+        a.addButton(withTitle: "Cancel")
+        a.beginSheetModal(for: window) { r in
+            guard r == .alertFirstButtonReturn,
+                  let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") else { return }
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    // MARK: Home screen
+
+    @objc func showHomeMenu(_ sender: Any?) { showHome() }
+
+    private func showHome() {
+        if workspace != nil { stopWorkspace(showHome: false) }
+        player.pause()
+        if browsing { closeBrowser(showHomeIfIdle: false) }
+        // The home screen is a normal 2D screen; 3D would stretch it across both eyes.
+        if glasses.isConnected, glassesIn3D(), glasses.setMode3D(false) { weSwitchedTo3D = false }
+        refreshHome()
+        home.frame = container.bounds
+        if home.superview == nil { container.addSubview(home, positioned: .above, relativeTo: nil) }
+        window.makeFirstResponder(home)
+        NSCursor.unhide()
+    }
+
+    private func hideHome() {
+        guard homeVisible else { return }
+        home.removeFromSuperview()
+        window.makeFirstResponder(stereoView)
+    }
+
+    private func refreshHome() {
+        guard home != nil else { return }
+        let recent = (UserDefaults.standard.stringArray(forKey: "recentMovies") ?? [])
+            .map { URL(fileURLWithPath: $0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
+        home.reload(recent: recent, status: HomeView.Status(
+            glassesOnUSB: glasses.isConnected, glassesScreen: glassesScreen() != nil, glassesIn3D: glassesIn3D(),
+            headTracking: headTracker.isActive, volume: volume))
+    }
+
+    private func homeAction(_ action: HomeView.Action) {
+        switch action {
+        case .openMovie: openDocument(nil)
+        case .youTube: openBrowser(); browser?.load(BrowserView.homeURL)
+        case .virtualDesktop: startWorkspace()
+        case .browser: openBrowser(); browser?.focusAddressBar()
+        case .glasses3D:
+            toggleGlasses3D()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.refreshHome() }
+        case .fullScreen: window.toggleFullScreen(nil)
+        case .nextScreen: moveToNextScreen(nil)
+        case .volumeDown: volumeDown(nil)
+        case .volumeUp: volumeUp(nil)
+        case .shortcuts: showShortcuts()
+        case .settings: showSettings(nil)
+        case .setupGuide: showSetupGuide(nil)
+        case .quit: NSApp.terminate(nil)
+        case .recent(let url): open(url)
+        }
+    }
+
+    @objc private func showShortcuts() { ShortcutsWindowController.shared.show() }
+
+    @objc func showSettings(_ sender: Any?) {
+        SettingsWindowController.shared.onShowSetup = { [weak self] in self?.showSetupGuide(nil) }
+        SettingsWindowController.shared.show()
+    }
+
+    private var setupGuide: SetupGuideController?
+
+    @objc func showSetupGuide(_ sender: Any?) {
+        let g = setupGuide ?? SetupGuideController(glassesOnUSB: { [weak self] in self?.glasses.isConnected ?? false },
+                                                   glassesScreen: { [weak self] in self?.glassesScreen() })
+        g.onDone = { [weak self] in self?.window.makeKeyAndOrderFront(nil); self?.refreshHome() }
+        setupGuide = g
+        g.show()
+    }
+
+    @objc private func showAbout(_ sender: Any?) {
+        let credits = NSMutableAttributedString(string:
+            "3D movies, 180° / 360° video, VR websites and a virtual desktop for RayNeo glasses on the Mac.\n\n"
+            + "Open source under the MIT License.\n"
+            + "RayNeo USB protocol from rayneo-pin by Fuut4 (MIT).\n"
+            + "YouTube downloads by yt-dlp; format conversion by FFmpeg.\n\n"
+            + "Not affiliated with RayNeo or TCL.",
+            attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .credits: credits,
+            .applicationVersion: AppInfo.version,
+            .version: "build \(AppInfo.build)",
+        ])
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc private func openRepo(_ sender: Any?) { if let u = AppInfo.repoURL { NSWorkspace.shared.open(u) } }
+    @objc private func reportProblem(_ sender: Any?) {
+        if let u = AppInfo.repoURL?.appendingPathComponent("issues/new/choose") { NSWorkspace.shared.open(u) }
+    }
+
+    /// A setting changed in the Settings window: apply it to whatever is running.
+    @objc private func settingsChanged() {
+        if Settings.volume != volume { setVolume(Settings.volume, quiet: true) }
+        stereoView.depthShift = CGFloat(Settings.depthSteps * 3)
+        stereoView.swapEyes = Settings.swapEyes
+        vrView.swapEyes = Settings.swapEyes
+        vrView.fieldOfView = CGFloat(Settings.vrFieldOfView)
+        browser?.ipdMillimeters = Settings.ipd
+        workspace?.reloadSettings()
+        if homeVisible { refreshHome() }
+    }
+
+    /// After a failed download or conversion, go back home once the message has been read.
+    private func showHomeLater() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            guard let self, self.isIdle, !self.browsing else { return }
+            self.showHome()
+        }
+    }
+
+    private func watchYouTube(id: String, hint: String?) {
+        closeBrowser(showHomeIfIdle: false)
+        fetcher?.cancel()
+        remuxer?.cancel()
+        player.replaceCurrentItem(with: nil)
+        stereoView.flash("Getting video from YouTube…", duration: 600)
+        let f = YouTubeFetcher()
+        fetcher = f
+        f.fetch(id: id, progress: { [weak self] pct, status in
+            guard let self, self.fetcher === f else { return }
+            self.stereoView.flash("\(status)… \(Int(pct * 100))%", duration: 600)
+        }, completion: { [weak self] result in
+            guard let self, self.fetcher === f else { return }
+            self.fetcher = nil
+            switch result {
+            case .success(let v):
+                let (vr, stereo) = Self.youTubeLayout(v, hint: hint)
+                self.open(v.file, vr: vr, stereo: stereo, name: v.title)
+            case .failure(let error):
+                self.stereoView.flash(error.localizedDescription, duration: 10)
+                self.showHomeLater()
+            }
+        })
+    }
+
+    /// Best source first: metadata inside the video stream (tells 180 from 360), then YouTube's player
+    /// ("MESH|STEREO_LAYOUT_LEFT_RIGHT"), then yt-dlp's "…s, mesh" note plus the frame shape.
+    private static func youTubeLayout(_ v: YouTubeFetcher.Video, hint: String?) -> (VRMode?, StereoMode?) {
+        if let info = v.sphericalInfo, !info.projection.isEmpty { return (info.vrMode, nil) }
+        let h = (hint ?? "").uppercased()
+        // YouTube's 3D 360 is always top-bottom; side-by-side mesh video is VR180.
+        if h.hasPrefix("MESH"), h.contains("LEFT_RIGHT") {
+            return (VRMode(name: "180° 3D", projection: .equirect180, packing: .sideBySide), nil)
+        }
+        let aspect = v.size.width / max(v.size.height, 1)
+        let packing: VRPacking = h.contains("TOP_BOTTOM") ? .topBottom : h.contains("LEFT_RIGHT") ? .sideBySide
+            : aspect < 1.2 ? .topBottom : aspect > 3 ? .sideBySide : .mono
+        if h.hasPrefix("MESH") || (h.isEmpty && v.spherical) {
+            let name = packing == .mono ? "YouTube 360° (2D)" : "YouTube 360° 3D"
+            return (VRMode(name: name, projection: .eac, packing: packing), nil)
+        }
+        if h.hasPrefix("EQUIRECTANGULAR") {
+            return (VRMode(name: packing == .mono ? "360° (2D)" : "360° 3D", projection: .equirect360, packing: packing), nil)
+        }
+        if h.contains("LEFT_RIGHT") { return (nil, .halfSBS) }
+        if h.contains("TOP_BOTTOM") { return (nil, .halfTB) }
+        return (nil, nil)   // flat video: the title-based guess decides (e.g. "… 3D SBS")
+    }
+
+    // MARK: Volume (VLC-style: up to 200%)
+
+    @objc func volumeUp(_ sender: Any?) { setVolume(volume + 0.1) }
+    @objc func volumeDown(_ sender: Any?) { setVolume(volume - 0.1) }
+    @objc func toggleMute(_ sender: Any?) {
+        if volume > 0 { volumeBeforeMute = volume; setVolume(0) } else { setVolume(max(volumeBeforeMute, 0.1)) }
+    }
+
+    private func setVolume(_ v: Float, quiet: Bool = false) {
+        volume = (min(max(v, 0), 2) * 10).rounded() / 10
+        AudioBoost.apply(volume: volume, to: player)
+        browser?.webVolume = volume
+        UserDefaults.standard.set(volume, forKey: "volume")
+        if homeVisible { refreshHome() }
+        if quiet { return }
+        let pct = Int((volume * 100).rounded())
+        let bar = String(repeating: "▮", count: pct / 10) + String(repeating: "▯", count: 20 - pct / 10)
+        let note = volume == 0 ? "Muted" : volume > 1 ? "Volume \(pct)%  (boost)" : "Volume \(pct)%"
+        stereoView.flash("\(note)\n\(bar)", duration: 1.5)
+        if xrActive { browser?.showXRMessage(note) }
+    }
+
+    // MARK: Play / pause
+
+    func togglePlay() {
+        guard player.currentItem != nil else { openDocument(nil); return }
+        if player.timeControlStatus == .paused {
+            player.play()
+            NSCursor.setHiddenUntilMouseMoves(true)
+            stereoView.flash("▶︎  \(timeString())", duration: 1.2)
+            stereoView.showProgress(fraction(), sticky: false)
+        } else {
+            player.pause()
+            stereoView.flash("❚❚  \(timeString())", duration: 3)
+            stereoView.showProgress(fraction(), sticky: true)   // stays until you press play
+        }
+    }
+
+    private var isPaused: Bool { player.timeControlStatus == .paused }
+
+    private func fraction(at seconds: Double? = nil) -> Double {
+        let total = player.currentItem?.duration.seconds ?? .nan
+        guard total.isFinite, total > 0 else { return 0 }
+        return (seconds ?? player.currentTime().seconds) / total
+    }
+
+    /// Each step moves each eye 3 px (6 px total disparity at 1920 per eye).
+    private func changeDepth(by steps: Int) {
+        let step: CGFloat = 3, limit: CGFloat = 60
+        let value = min(max(stereoView.depthShift + CGFloat(steps) * step, -limit), limit)
+        stereoView.depthShift = value
+        UserDefaults.standard.set(Double(value), forKey: "depthShift")
+        let n = Int(value / step)
+        let text = n == 0 ? "Depth: normal" : n > 0 ? "Depth: farther +\(n)" : "Depth: closer \(n)"
+        stereoView.flash("\(text)\n[ closer · ] farther · \\ reset", duration: 2)
+    }
+
+    private func seek(by seconds: Double) {
+        guard let item = player.currentItem else { return }
+        var target = player.currentTime().seconds + seconds
+        let duration = item.duration.seconds
+        if duration.isFinite { target = min(target, duration - 1) }
+        target = max(target, 0)
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+        stereoView.flash(timeString(at: target), duration: isPaused ? 3 : 1.5)
+        stereoView.showProgress(fraction(at: target), sticky: isPaused)
+    }
+
+    private func timeString(at seconds: Double? = nil) -> String {
+        func fmt(_ t: Double) -> String {
+            guard t.isFinite, t >= 0 else { return "--:--" }
+            let s = Int(t)
+            return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+                             : String(format: "%d:%02d", s / 60, s % 60)
+        }
+        let now = seconds ?? player.currentTime().seconds
+        let total = player.currentItem?.duration.seconds ?? .nan
+        return "\(fmt(now)) / \(fmt(total))"
+    }
+
+    // MARK: Keyboard
+
+    private func handleKey(_ event: NSEvent) -> Bool {
+        // Only the player window's keys: not the Open dialog, not other panels.
+        guard event.window === window, NSApp.modalWindow == nil, window.attachedSheet == nil else { return false }
+        if let w = workspace {                                        // virtual desktop (window on the glasses is in front)
+            if event.modifierFlags.contains(.command) { return false }
+            switch event.keyCode {
+            case 53: stopWorkspace()                                 // Esc: leave
+            case 15: w.recenter()                                    // R
+            case 24, 69, 126: w.closer()                             // = or ↑
+            case 27, 78, 125: w.farther()                            // - or ↓
+            case 35: w.togglePin()                                   // P
+            case 17: w.cycleFollow()                                 // T
+            case 4: w.view.flash(Workspace.shortcutsText, duration: 8)   // H
+            case 30: w.faster()                                      // ]
+            case 33: w.slower()                                      // [
+            case 47: w.bigger()                                      // .
+            case 43: w.smaller()                                     // ,
+            case 1: w.cycleSteadiness()                              // S
+            default: return false
+            }
+            return true
+        }
+        if homeVisible {
+            if event.keyCode == 53, player.currentItem != nil { hideHome(); return true }   // Esc: back to the movie
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "o": openDocument(nil); return true
+            case "b": openBrowser(); return true
+            case "q": quitKeyPressed("Q"); return true
+            default: return event.keyCode == 53 ? { quitKeyPressed("Esc"); return true }() : false
+            }
+        }
+        if event.modifierFlags.contains(.command) { return false }   // leave ⌘O / ⌘B / ⌘Q to the menu
+        if browsing, xrActive {                                       // in a page's VR: Esc leaves, R recenters
+            switch event.keyCode {
+            case 53: browser?.endXR(); return true
+            case 15: headTracker.recenter(); browser?.recenterPage(); return true
+            case 24, 69, 27, 78, 29, 82:                             // = / - / 0: zoom in, out, normal
+                guard let b = browser else { return true }
+                let z = b.zoomXR(by: [24, 69].contains(event.keyCode) ? 1.15 : [27, 78].contains(event.keyCode) ? 1 / 1.15 : 0)
+                b.showXRMessage(String(format: "Zoom %.2f×", z))
+                return true
+            case 33, 30, 42:                                         // [ / ] / \: eye distance (IPD)
+                guard let b = browser else { return true }
+                b.ipdMillimeters = event.keyCode == 42 ? 64 : b.ipdMillimeters + (event.keyCode == 30 ? 2 : -2)
+                b.showXRMessage("IPD \(Int(b.ipdMillimeters)) mm   [ narrower · ] wider · \\ reset")
+                return true
+            default: return false
+            }
+        }
+        if browsing { return false }                                  // typing goes to the web page
+
+        switch event.keyCode {
+        case 49:  togglePlay(); return true           // space
+        case 123: seek(by: -10); return true          // ←
+        case 124: seek(by: 10); return true           // →
+        case 125: seek(by: -60); return true          // ↓
+        case 126: seek(by: 60); return true           // ↑
+        case 53:  quitKeyPressed("Esc"); return true   // esc ×3 quits
+        case 33:  changeDepth(by: -1); return true    // [  (physical key, works on any layout)
+        case 30:  changeDepth(by: 1); return true     // ]
+        case 42:  changeDepth(by: -Int(stereoView.depthShift / 3)); return true   // \  reset
+        case 27:  zoom(5); return true                 // -  wider view (zoom out)
+        case 24:  zoom(-5); return true                // =  narrower view (zoom in)
+        default: break
+        }
+
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "m":
+            if vrMode != nil { vrMode = nil } else { stereoView.mode = stereoView.mode.next }
+            stereoView.flash("Format: \(stereoView.mode.rawValue)")
+            switchGlassesTo3DIfNeeded()
+        case "v": cycleVR()
+        case "r": recenterView()
+        case "0": resetView()
+        case "b": openBrowser()
+        case "s":
+            stereoView.swapEyes.toggle()
+            vrView.swapEyes = stereoView.swapEyes
+            Settings.swapEyes = stereoView.swapEyes
+            stereoView.flash(stereoView.swapEyes ? "Eyes swapped (R/L)" : "Eyes normal (L/R)")
+        case "d": moveToNextScreen(nil)
+        case "f": window.toggleFullScreen(nil)
+        case "3": toggleGlasses3D()
+        case "[": changeDepth(by: -1)
+        case "]": changeDepth(by: 1)
+        case "\\": changeDepth(by: -Int(stereoView.depthShift / 3))
+        case "o": openDocument(nil)
+        case "h", "?": stereoView.flash(helpText, duration: 5)
+        case "q": quitKeyPressed("Q")                  // q ×3 quits
+        default: return false
+        }
+        return true
+    }
+
+    // MARK: Menu
+
+    private func buildMenu() {
+        let main = NSMenu()
+
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        func item(_ menu: NSMenu, _ title: String, _ sel: Selector, _ key: String = "", _ mods: NSEvent.ModifierFlags = [.command]) {
+            let i = NSMenuItem(title: title, action: sel, keyEquivalent: key)
+            i.keyEquivalentModifierMask = mods
+            i.target = self
+            menu.addItem(i)
+        }
+        item(appMenu, "About LensDeck", #selector(showAbout(_:)))
+        appMenu.addItem(.separator())
+        item(appMenu, "Settings…", #selector(showSettings(_:)), ",")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Hide LensDeck", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let others = appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        others.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit LensDeck", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+
+        let fileItem = NSMenuItem()
+        let fileMenu = NSMenu(title: "File")
+        let open = NSMenuItem(title: "Open…", action: #selector(openDocument(_:)), keyEquivalent: "o")
+        open.target = self
+        fileMenu.addItem(open)
+        let homeItem = NSMenuItem(title: "Home", action: #selector(showHomeMenu(_:)), keyEquivalent: "h")
+        homeItem.keyEquivalentModifierMask = [.command, .shift]
+        homeItem.target = self
+        fileMenu.addItem(homeItem)
+        let yt = NSMenuItem(title: "Browse YouTube", action: #selector(toggleBrowser(_:)), keyEquivalent: "b")
+        yt.target = self
+        fileMenu.addItem(yt)
+        let vd = NSMenuItem(title: "Virtual Desktop", action: #selector(toggleWorkspace(_:)), keyEquivalent: "d")
+        vd.keyEquivalentModifierMask = [.command, .shift]
+        vd.target = self
+        fileMenu.addItem(vd)
+        fileItem.submenu = fileMenu
+        main.addItem(fileItem)
+
+        let audioItem = NSMenuItem()
+        let audioMenu = NSMenu(title: "Audio")
+        let arrowUp = String(Character(UnicodeScalar(NSUpArrowFunctionKey)!))
+        let arrowDown = String(Character(UnicodeScalar(NSDownArrowFunctionKey)!))
+        for (title, sel, key, mods) in [("Volume Up", #selector(volumeUp(_:)), arrowUp, NSEvent.ModifierFlags.command),
+                                        ("Volume Down", #selector(volumeDown(_:)), arrowDown, [.command]),
+                                        ("Mute", #selector(toggleMute(_:)), arrowDown, [.command, .option])] {
+            let item = NSMenuItem(title: title, action: sel, keyEquivalent: key)
+            item.keyEquivalentModifierMask = mods
+            item.target = self
+            audioMenu.addItem(item)
+        }
+        audioItem.submenu = audioMenu
+        main.addItem(audioItem)
+
+        let viewItem = NSMenuItem()
+        let viewMenu = NSMenu(title: "View")
+        let fs = NSMenuItem(title: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        fs.keyEquivalentModifierMask = [.command, .control]
+        viewMenu.addItem(fs)
+        viewItem.submenu = viewMenu
+        main.addItem(viewItem)
+
+        let windowItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windowMenu.addItem(.separator())
+        let next = NSMenuItem(title: "Move to Next Screen", action: #selector(moveToNextScreen(_:)), keyEquivalent: "")
+        next.target = self
+        windowMenu.addItem(next)
+        let back = NSMenuItem(title: "Bring Window Back to the Mac", action: #selector(bringWindowBackToMac(_:)), keyEquivalent: "1")
+        back.target = self
+        windowMenu.addItem(back)
+        windowMenu.addItem(.separator())
+        windowMenu.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        windowItem.submenu = windowMenu
+        main.addItem(windowItem)
+
+        let helpItem = NSMenuItem()
+        let helpMenu = NSMenu(title: "Help")
+        item(helpMenu, "Keyboard Shortcuts", #selector(showShortcuts), "/")
+        item(helpMenu, "Setup Guide", #selector(showSetupGuide(_:)))
+        if AppInfo.repoURL != nil {
+            helpMenu.addItem(.separator())
+            item(helpMenu, "LensDeck on GitHub", #selector(openRepo(_:)))
+            item(helpMenu, "Report a Problem…", #selector(reportProblem(_:)))
+        }
+        helpItem.submenu = helpMenu
+        main.addItem(helpItem)
+
+        NSApp.mainMenu = main
+        NSApp.windowsMenu = windowMenu
+        NSApp.helpMenu = helpMenu
+    }
+}
+
+
+/// Shows the virtual desktop on the glasses. A plain window pinned above everything instead of a
+/// full-screen Space: Mission Control, App Exposé, swiping between Spaces or full-screen apps, and ⌘Tab
+/// all leave it alone, so the glasses keep showing your screens whatever gesture you make.
+final class GlassesOutputWindow: NSWindow {
+    init(content: NSView, screen: NSScreen) {
+        super.init(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        level = .screenSaver                       // above the glasses' menu bar and Dock
+        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary, .fullScreenDisallowsTiling]
+        backgroundColor = .black
+        isOpaque = true
+        hasShadow = false
+        isReleasedWhenClosed = false
+        animationBehavior = .none
+        title = "Glasses"
+        content.frame = NSRect(origin: .zero, size: screen.frame.size)
+        content.autoresizingMask = [.width, .height]
+        contentView = content
+        setFrame(screen.frame, display: true)
+    }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}

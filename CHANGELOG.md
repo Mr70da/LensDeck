@@ -1,0 +1,31 @@
+# Changelog
+
+## 1.0.0 — first public release (as LensDeck)
+
+- YouTube: **Watch in VR** plays YouTube's own stream on the glasses right away — 360° around you,
+  VR180 in front of you, other videos on a cinema screen (3D SBS/TB in 3D); V switches the layout.
+  The old button is now **Download** (⌥⌘Return).
+- Watch in VR: a control bar in front of you when you move the mouse — seek, quality, speed,
+  layout, zoom, recenter, exit. Drag to look around 360° videos. Zoom out goes to ¼× (was ½×).
+- Watch in VR is sharp and smooth: the player asks for the video's best quality (4K instead of
+  480p–1080p) and YouTube sends VP9 instead of 10-bit AV1, which WebKit copied 5–10× slower.
+  Measured on a 4K 60 fps video: 3840×2160 at 60 fps, under 1 ms per frame.
+- Watch in VR: VR180 videos show as a half sphere in front of you instead of a stretched 360°
+  (detected from YouTube's `partialSpherical` flag). New layouts 180°, 180° flat map, 180° 3D
+  side-by-side and top-bottom. 360° videos in YouTube's 16:9 cubemap are no longer broken.
+- Leaving VR puts the window back exactly where it was (it could end up under the menu bar or on
+  the glasses below the Mac's screen). New: Window › Bring Window Back to the Mac (⌘1), and clicking
+  the app in the Dock always shows the window.
+
+- 3D movies: Half/Full Side-by-Side, Half/Full Top-Bottom, 2D; format guessed from the name; depth,
+  swap eyes, move and zoom the picture; progress bar; MKV/WebM/AVI/TS via ffmpeg
+- Glasses switch to 3D by themselves when a 3D movie starts, back to 2D on quit
+- 180° and 360° video with head tracking, including YouTube's cubemap format and VR180 up to 8K
+- YouTube browsing and "Watch in 3D / 360"
+- Web browser with favorites, find, zoom; WebXR (VR websites) with mouse and keyboard controllers,
+  zoom and eye-distance setting
+- Virtual Desktop: 1–3 virtual screens floating in front of you, recenter, distance, size, head
+  speed, steadiness, stop at edges, pin to view, head-tracking modes, mouse follows your eyes,
+  any screen shape; works with Mission Control and Space swipes
+- Volume boost up to 200%, sound kept on the glasses in 3D
+- Home screen, Settings window, first-run Setup Guide, Keyboard Shortcuts window, app icon
