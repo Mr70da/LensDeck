@@ -129,8 +129,11 @@ final class OtherGlassesSensor {
 
     static func viturePacket(msg: UInt16, payload: [UInt8]) -> [UInt8] {
         let sum = payload.reduce(0) { ($0 + Int($1)) & 0xFFFF }
-        return [0x10, 0x00, UInt8(msg & 0xFF), UInt8(msg >> 8), UInt8(payload.count & 0xFF), UInt8(payload.count >> 8),
-                UInt8(sum & 0xFF), UInt8(sum >> 8)] + payload
+        var p: [UInt8] = [0x10, 0x00, UInt8(msg & 0xFF), UInt8(msg >> 8)]
+        p.append(UInt8(payload.count & 0xFF)); p.append(UInt8(payload.count >> 8))
+        p.append(UInt8(sum & 0xFF)); p.append(UInt8(sum >> 8))
+        p.append(contentsOf: payload)
+        return p
     }
 
     private func handle(_ dev: IOHIDDevice, _ r: UnsafeMutablePointer<UInt8>, _ len: CFIndex) {
@@ -212,7 +215,8 @@ enum XrealPacket {
     /// IMU interface: AA crc32 len16 cmd data…   (len = data + 3)
     static func imu(command: UInt8, data: [UInt8]) -> [UInt8] {
         let len = UInt16(data.count + 3)
-        var p: [UInt8] = [0xAA, 0, 0, 0, 0, UInt8(len & 0xFF), UInt8(len >> 8), command] + data
+        var p: [UInt8] = [0xAA, 0, 0, 0, 0, UInt8(len & 0xFF), UInt8(len >> 8), command]
+        p.append(contentsOf: data)
         let crc = crc32(p[5..<(5 + Int(len))])
         p.replaceSubrange(1..<5, with: le32(crc))
         return p
@@ -222,7 +226,12 @@ enum XrealPacket {
     static func mcu(command: UInt16, data: [UInt8]) -> [UInt8] {
         let len = UInt16(data.count + 17)
         var p: [UInt8] = [0xFD, 0, 0, 0, 0, UInt8(len & 0xFF), UInt8(len >> 8)]
-        p += le32(0x1337) + le32(0) + [UInt8(command & 0xFF), UInt8(command >> 8)] + [0, 0, 0, 0, 0] + data
+        p.append(contentsOf: le32(0x1337))                                  // request id
+        p.append(contentsOf: le32(0))                                       // timestamp
+        p.append(UInt8(command & 0xFF))
+        p.append(UInt8(command >> 8))
+        p.append(contentsOf: [UInt8](repeating: 0, count: 5))               // reserved
+        p.append(contentsOf: data)
         let crc = crc32(p[5..<(5 + Int(len))])
         p.replaceSubrange(1..<5, with: le32(crc))
         return p
