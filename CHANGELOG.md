@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+
+- **Phone controller:** scan a QR code and your phone becomes a Meta Quest–style controller — the gyroscope
+  aims, with trigger, grip, A, B, thumbstick, menu and recenter. It's the hand controller in VR websites (with
+  vibration on Android), the pointer for YouTube in VR's control bar, a remote for movies, and an air mouse for
+  the Virtual Desktop and menus. Runs in the phone's browser over a secure local connection; no app to install.
+
 ## 1.2.0
 
 - **iPhone spatial videos in 3D:** MV-HEVC videos from iPhone 15 Pro and later (and Apple Vision Pro) are

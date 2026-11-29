@@ -39,6 +39,11 @@ enum Shortcuts {
             ("↓ / ↑", "Back / forward 1 minute"), ("V", "Layout: 360°, 360° 3D, YouTube 360°, 180°, 180° 3D, cinema screen 2D / 3D"),
             ("N", "Next video"), ("Scroll or = / −", "Zoom"), ("R", "Recenter"), ("Esc", "Back to the page"),
         ]),
+        ("Phone controller (⇧⌘P)", [
+            ("Point", "Aim the VR hand / YouTube VR pointer / the Mac's pointer"), ("Trigger", "Select · click · play/pause"),
+            ("Grip", "Squeeze · right-click · recenter"), ("A · B", "VR buttons · play/pause · subtitles / layout"),
+            ("Thumbstick", "VR stick · seek 10 s · volume · scroll"), ("◎", "Recenter"), ("☰", "Leave VR / home"),
+        ]),
         ("VR websites (WebXR)", [
             ("Mouse", "Aim the hand controller"), ("Click · right-click", "Trigger · grip"), ("Tab", "Switch hand"),
             ("W A S D · arrows", "Thumbsticks"), ("Space / Shift", "A / B buttons"), ("Scroll or = / −", "Zoom"),

@@ -53,8 +53,13 @@ Launch blockers: without these a stranger can't install, understand or trust the
 
 - [x] iPhone spatial video (MV-HEVC) in 3D
 
-## v1.3 — next
+## v1.3 — done
 
+- [x] Phone as a Quest-style controller (gyro aiming, buttons, thumbstick)
+
+## v1.4 — next
+
+- Spatial photos and a 3D photo viewer (MPO, side-by-side, 360° photos)
 - Signed and notarized build (needs an Apple Developer account) so it opens without the
   right-click → Open step, plus a `.dmg`
 - Homebrew cask (`brew install --cask lensdeck`)

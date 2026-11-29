@@ -114,6 +114,18 @@ enum Settings {
         set { d.set(newValue, forKey: "turnToSwitch") }
     }
 
+    // Phone controller
+    /// Keep the phone controller server running (started once you've used it), so the phone reconnects by itself.
+    static var phoneController: Bool {
+        get { d.bool(forKey: "phoneController") }
+        set { d.set(newValue, forKey: "phoneController") }
+    }
+    /// Air-mouse speed (pixels per radian of phone turn).
+    static var phonePointerSpeed: Double {
+        get { let v = d.double(forKey: "phonePointerSpeed"); return v == 0 ? 1600 : v }
+        set { d.set(min(max(newValue, 500), 4000), forKey: "phonePointerSpeed") }
+    }
+
     // Virtual desktop shape
     static var curved: Bool {
         get { d.object(forKey: "workspaceCurved") as? Bool ?? true }
@@ -231,6 +243,8 @@ final class SettingsWindowController: NSWindowController {
                     { Settings.otherGlasses }, { Settings.otherGlasses = $0 })
             f.check("Reverse left / right", "If turning your head moves the picture the wrong way.", { Settings.invertYaw }, { Settings.invertYaw = $0 })
             f.check("Reverse up / down", "If looking up moves the picture the wrong way.", { Settings.invertPitch }, { Settings.invertPitch = $0 })
+            f.slider("Phone pointer speed", 500...4000, { Settings.phonePointerSpeed }, { Settings.phonePointerSpeed = $0 },
+                     format: { $0 < 1200 ? "slow" : $0 < 2200 ? "normal" : "fast" }, step: 100)
             f.info("Head tracking", { GlassesRegistry.connectedName.map { "✅  \($0)" } ?? "No supported glasses on USB" })
         }
         tab("Tools", "wrench.and.screwdriver") { f in

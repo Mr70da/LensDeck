@@ -162,7 +162,9 @@ enum WebXRPolyfill {
           targetRaySpace: new XRSpace(toOrigin), gripSpace: new XRSpace(gripToOrigin),
           profiles: ['oculus-touch-v3', 'oculus-touch-v2', 'oculus-touch', 'generic-trigger-squeeze-thumbstick'],
           gamepad: { id: '', index: -1, connected: true, mapping: 'xr-standard', timestamp: performance.now(),
-                     axes: [0, 0, 0, 0], buttons: [button(), button(), button(), button(), button(), button()], hapticActuators: [] },
+                     axes: [0, 0, 0, 0], buttons: [button(), button(), button(), button(), button(), button()],
+                     // Vibration goes to the phone when it's the controller (LensDeck's phone controller).
+                     hapticActuators: [{ type: 'vibration', pulse: (value, ms) => { native.postMessage({ type: 'haptic', ms: Math.round(ms || 0), value: value || 0 }).catch(() => {}); return Promise.resolve(true); } }] },
         };
         return hand;
       }
@@ -336,6 +338,26 @@ enum WebXRPolyfill {
           h.pitch = Math.max(-1.2, Math.min(1.2, h.pitch - dy * k));
         },
         end() { if (active && active !== 'starting') active.end(); },
+        // The phone as the active hand's controller: where it points (world yaw + = left, pitch + = up),
+        // buttons (bits: 1 trigger, 2 grip, 4 A, 8 B, 32 thumbstick click) and thumbstick (-1…1).
+        setPad(yaw, pitch, bits, sx, sy) {
+          const h = hands[activeHand], m = viewerToOrigin();
+          h.yaw = yaw + Math.atan2(-m[8], m[10]);          // hands hang off the body, which turns with the head
+          h.pitch = Math.max(-1.2, Math.min(1.2, pitch));
+          const g = h.source.gamepad;
+          g.axes[2] = sx; g.axes[3] = sy;
+          g.buttons[3].touched = Math.abs(sx) + Math.abs(sy) > 0.05;
+          g.timestamp = performance.now();
+          const map = [[1, 0], [2, 1], [32, 3], [4, 4], [8, 5]];
+          const prev = this._padBits || 0;
+          for (const [bit, index] of map) {
+            if ((bits & bit) !== (prev & bit)) {
+              if (active && active !== 'starting') active._press(index, !!(bits & bit));
+              else { const b = g.buttons[index]; b.pressed = b.touched = !!(bits & bit); b.value = b.pressed ? 1 : 0; }
+            }
+          }
+          this._padBits = bits;
+        },
       };
     })();
     """#

@@ -94,9 +94,26 @@ right 3D depth.
 </td>
 <td valign="top">
 
+### 📱 Your phone is the controller
+Scan a QR code and your phone becomes a **Meta Quest–style controller**: point it like a remote — the
+gyroscope aims — with trigger, grip, A, B and a thumbstick. For VR websites, YouTube in VR, movies and as an
+air mouse for the Virtual Desktop. No app to install.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
 ### 🕶 Head gestures & more glasses
 **Nod** to pause, **turn your head twice** to bring the next screen in front. Head tracking for
 **XREAL Air**, **VITURE Pro 2** and **Rokid** too (experimental).
+
+</td>
+<td valign="top">
+
+### 🔒 Private by design
+No account, no analytics, nothing sent anywhere. The phone controller talks to your Mac over your own Wi-Fi
+with a certificate made on your Mac. Free and open source (MIT).
 
 </td>
 </tr>
@@ -292,6 +309,27 @@ focus* (one 3440×1440 screen), *Laptop + 2* — and *Save Current Layout…* ke
 **Tip for work:** choose *Left/right only* and *Steady*. Screens stay at eye level, don't shake,
 and looking down at the keyboard doesn't move them. The settings (⚙︎) also let you give each
 screen any shape — ultrawide 21:9, super-wide 32:9, portrait or your own size.
+
+### Phone controller
+**Phone Controller** on the home screen (or File › Phone Controller…, ⇧⌘P) shows a QR code. Scan it with
+your phone (same Wi-Fi), and the phone's browser opens LensDeck's controller page — no app needed. The first
+time, the browser says the connection isn't private: the certificate is LensDeck's own, made on your Mac
+(phones only let secure pages use the gyroscope). Tap *Advanced → Proceed* (Android) or *Show Details → visit
+this website* (iPhone), then **Start**. Hold the phone like a remote, point the top edge at the screen and tap
+**◎ Recenter**. It reconnects by itself next time.
+
+| | VR websites | YouTube in VR | Movies | Virtual Desktop, menus |
+|---|---|---|---|---|
+| Point | Aims the hand controller | Pointer on the control bar | — | Moves the Mac's pointer |
+| Trigger | Select | Click | Play / pause | Click (hold to drag) |
+| Grip | Squeeze | Recenter | Recenter | Right-click |
+| A · B | A · B buttons | Play/pause · layout | Play/pause · subtitles | Click · — |
+| Thumbstick | Thumbstick | ← → 10 s · ↑ ↓ zoom | ← → 10 s · ↑ ↓ volume · click = playlist | Scroll |
+| ☰ Menu | — | Leave VR | Home screen | Leave the desktop / home |
+
+VR websites that vibrate their controllers make an Android phone vibrate too. Clicking *other* apps with the
+phone needs LensDeck turned on in System Settings › Privacy & Security › Accessibility (it asks once); LensDeck's
+own windows work without it. Nothing leaves your network.
 
 ### Other glasses and head gestures
 **Head gestures** (Settings › Glasses): a quick **nod** — down and back up — pauses or plays a movie or

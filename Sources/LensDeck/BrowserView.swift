@@ -592,9 +592,24 @@ final class BrowserView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextField
         case "recenter":
             onXRRecenter?()
             reply(true, nil)
+        case "haptic":
+            let ms = ((message.body as? [String: Any])?["ms"] as? NSNumber)?.intValue ?? 30
+            onHaptic?(min(max(ms, 10), 1000))
+            reply(true, nil)
         default:
             reply(nil, "unknown message")
         }
+    }
+
+    /// Called when a VR page vibrates its controller (sent on to the phone).
+    var onHaptic: ((Int) -> Void)?
+
+    /// The phone controller in a page's VR: YouTube VR's own controls, or the active hand controller.
+    func sendPad(_ s: PhoneState) {
+        guard xrActive else { return }
+        let args = String(format: "%.4f,%.4f,%d,%.2f,%.2f", s.yaw, s.pitch, s.buttons.rawValue, s.stickX, s.stickY)
+        webView.evaluateJavaScript("window.__sbsytvr && __sbsytvr.active ? __sbsytvr.pad(\(args)) : (window.__sbsxr && __sbsxr.setPad(\(args)))",
+                                   in: xrFrame, in: .page) { _ in }
     }
 
     /// Nod in YouTube VR: play / pause.

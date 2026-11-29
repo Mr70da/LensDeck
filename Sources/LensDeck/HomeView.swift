@@ -8,7 +8,7 @@ final class HomeView: NSView {
     enum Action {
         case openMovie, youTube, browser, virtualDesktop
         case glasses3D, fullScreen, nextScreen
-        case volumeDown, volumeUp, settings, shortcuts, setupGuide, quit
+        case volumeDown, volumeUp, settings, shortcuts, setupGuide, quit, phone
         case recent(URL)
     }
 
@@ -18,6 +18,7 @@ final class HomeView: NSView {
         var glassesIn3D = false
         var headTracking = false
         var volume: Float = 1
+        var phone: String?
     }
 
     var onAction: ((Action) -> Void)?
@@ -88,6 +89,7 @@ final class HomeView: NSView {
             glasses,
             Pill("Full Screen", "arrow.up.left.and.arrow.down.right", .fullScreen),
             Pill("Next Screen", "rectangle.on.rectangle", .nextScreen),
+            Pill(status.phone.map { "Phone: \($0)" } ?? "Phone Controller", "iphone.gen3.radiowaves.left.and.right", .phone),
         ], spacing: 10)))
 
         if !recent.isEmpty {

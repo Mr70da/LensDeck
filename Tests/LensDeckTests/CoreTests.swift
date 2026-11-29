@@ -190,3 +190,18 @@ final class GlassesProtocolTests: XCTestCase {
         XCTAssertEqual(OtherGlassesSensor.viturePacket(msg: 0x0301, payload: [2, 2]), [0x10, 0x00, 0x01, 0x03, 0x02, 0x00, 0x04, 0x00, 0x02, 0x02])
     }
 }
+
+final class PhoneControllerTests: XCTestCase {
+    func testQRCodeHasQuietZone() {
+        let img = PhoneControllerWindow.qrImage("https://192.168.1.20:8765")
+        XCTAssertEqual(img != nil, true)
+        XCTAssertLessThan(200.0, Double(img?.size.width ?? 0))
+    }
+
+    func testButtonsMatchThePage() {
+        // The page sends these bits (PhoneRemotePage: data-b attributes).
+        XCTAssertEqual(PhoneState.Buttons([.trigger, .a]).rawValue, 5)
+        XCTAssertEqual(PhoneState.Buttons.stick.rawValue, 32)
+        XCTAssertEqual(PhoneRemotePage.html.contains("data-b=\"16\""), true)
+    }
+}

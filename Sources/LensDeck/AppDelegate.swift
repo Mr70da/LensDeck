@@ -34,6 +34,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Where to continue the movie being opened (seconds), applied once it's ready.
     private var resumeAt: Double?
     private var resumedRecently = false
+    // Phone controller
+    private let phone = PhoneRemote()
+    private var phoneWindow: PhoneControllerWindow?
+    private var lastPhone = PhoneState()
+    private var phoneAim: (yaw: Double, pitch: Double)?
+    private var phoneRepeatAt = Date.distantPast
+    private var askedAccessibility = false
     /// The movie is an iPhone / Vision Pro spatial video (two pictures, one per eye).
     private var isSpatial = false
     /// Theater mode: normal and 3D movies on a screen inside a cinema room (C).
@@ -133,6 +140,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         movieSession.onFinished = { [weak self] in self?.movieFinished() }
         stereoView.subtitleScale = CGFloat(Settings.subtitleSize)
         headTracker.gestures.onNod = { [weak self] in self?.nodded() }
+        phone.onState = { [weak self] in self?.phoneState($0) }
+        phone.onRecenter = { [weak self] in self?.phoneRecenter() }
+        phone.onConnectionChange = { [weak self] name in
+            guard let self else { return }
+            self.phoneWindow?.update(url: self.phone.url, phone: name, error: self.phone.error)
+            if self.homeVisible { self.refreshHome() }
+            if let name { self.flashAnywhere("📱 \(name) connected — point and press the trigger") }
+        }
+        if Settings.phoneController { phone.start() }
+        browserHaptics = { [weak self] ms in self?.phone.vibrate(milliseconds: ms) }
         headTracker.gestures.onDoubleTurn = { [weak self] side in self?.doubleTurned(side) }
 
         vrView = VRView(player: player)
@@ -873,7 +890,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .map { URL(fileURLWithPath: $0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
         home.reload(recent: recent, status: HomeView.Status(
             glassesOnUSB: glasses.isConnected, glassesScreen: glassesScreen() != nil, glassesIn3D: glassesIn3D(),
-            headTracking: headTracker.isActive, volume: volume))
+            headTracking: headTracker.isActive, volume: volume, phone: phone.phoneName))
     }
 
     private func homeAction(_ action: HomeView.Action) {
@@ -891,6 +908,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .volumeUp: volumeUp(nil)
         case .shortcuts: showShortcuts()
         case .settings: showSettings(nil)
+        case .phone: showPhoneController(nil)
         case .setupGuide: showSetupGuide(nil)
         case .quit: NSApp.terminate(nil)
         case .recent(let url): open(url)
@@ -1339,6 +1357,165 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         w.switchScreen(toRight: side == .right)
     }
 
+    // MARK: Phone controller
+
+    private var browserHaptics: ((Int) -> Void)?
+
+    @objc func showPhoneController(_ sender: Any?) {
+        Settings.phoneController = true
+        phone.start()
+        if phoneWindow == nil { phoneWindow = PhoneControllerWindow() }
+        phoneWindow?.update(url: phone.url, phone: phone.phoneName, error: phone.error)
+        phoneWindow?.showWindow(nil)
+        phoneWindow?.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func flashAnywhere(_ text: String) {
+        if let w = workspace { w.view.flash(text, duration: 2.5) }
+        else if browsing, xrActive { browser?.showXRMessage(text) }
+        else if !homeVisible, !browsing { stereoView.flash(text, duration: 2.5) }
+    }
+
+    /// ◎ on the phone: it points straight ahead now, and so does your head.
+    private func phoneRecenter() {
+        phoneAim = nil
+        if let w = workspace { w.recenter(); return }
+        headTracker.recenter()
+        vrView.resetDrag()
+        if browsing, xrActive { browser?.recenterPage() }
+        flashAnywhere("Recentered")
+    }
+
+    /// Where each phone message goes: the page's VR, the movie, or the Mac's pointer.
+    private func phoneState(_ s: PhoneState) {
+        let pressed = s.buttons.subtracting(lastPhone.buttons), released = lastPhone.buttons.subtracting(s.buttons)
+        defer { lastPhone = s }
+        if browsing, xrActive {
+            browser?.onHaptic = browserHaptics
+            browser?.sendPad(s)
+            phoneAim = nil
+            return
+        }
+        if workspace == nil, !homeVisible, !browsing, player.currentItem != nil, NSApp.isActive || window.isVisible {
+            phoneAim = nil
+            movieButtons(s, pressed: pressed)
+            return
+        }
+        airMouse(s, pressed: pressed, released: released)
+    }
+
+    /// Movies: trigger / A play-pause, stick ← → 10 s (held: repeats), ↑ ↓ volume, B subtitles, grip recenter, menu home.
+    private func movieButtons(_ s: PhoneState, pressed: PhoneState.Buttons) {
+        if playlist != nil {
+            if pressed.contains(.trigger) || pressed.contains(.a) {
+                if let pl = playlist { let url = pl.items[pl.selected]; closePlaylist(); if url.standardizedFileURL != currentURL?.standardizedFileURL { open(url) } }
+            }
+            if pressed.contains(.b) || pressed.contains(.menu) { closePlaylist() }
+            stickRepeat(s) { dx, dy in
+                guard var pl = self.playlist, dy != 0 else { return }
+                pl.selected = min(max(pl.selected + dy, 0), pl.items.count - 1)
+                self.playlist = pl
+                self.drawPlaylist()
+            }
+            return
+        }
+        if pressed.contains(.trigger) || pressed.contains(.a) { togglePlay() }
+        if pressed.contains(.b) { stereoView.flash(movieSession.cycle(), duration: 3) }
+        if pressed.contains(.grip) { recenterView() }
+        if pressed.contains(.stick) { openPlaylist() }
+        if pressed.contains(.menu) { showHome() }
+        stickRepeat(s) { dx, dy in
+            if dx != 0 { self.seek(by: Double(dx) * 10) }
+            if dy != 0 { self.setVolume(self.volume - Float(dy) * 0.1) }
+        }
+    }
+
+    /// Calls `step` once when the stick is pushed past 70%, then every 0.3 s while it's held there.
+    private func stickRepeat(_ s: PhoneState, _ step: (Int, Int) -> Void) {
+        let dx = abs(s.stickX) > 0.7 ? (s.stickX > 0 ? 1 : -1) : 0, dy = abs(s.stickY) > 0.7 ? (s.stickY > 0 ? 1 : -1) : 0
+        let was = (abs(lastPhone.stickX) > 0.7 ? 1 : 0) + (abs(lastPhone.stickY) > 0.7 ? 1 : 0)
+        guard dx != 0 || dy != 0 else { return }
+        if was == 0 { phoneRepeatAt = Date().addingTimeInterval(0.5); step(dx, dy); return }
+        if Date() >= phoneRepeatAt { phoneRepeatAt = Date().addingTimeInterval(0.3); step(dx, dy) }
+    }
+
+    /// Air mouse: turning the phone moves the Mac's pointer; trigger = click (hold to drag), grip = right-click,
+    /// thumbstick ↑ ↓ = scroll. Clicking other apps needs Accessibility permission (asked once).
+    private func airMouse(_ s: PhoneState, pressed: PhoneState.Buttons, released: PhoneState.Buttons) {
+        guard let cur = CGEvent(source: nil)?.location else { return }
+        var p = cur
+        if let a = phoneAim {
+            var dyaw = s.yaw - a.yaw
+            if dyaw > .pi { dyaw -= 2 * .pi } else if dyaw < -.pi { dyaw += 2 * .pi }
+            let dpitch = s.pitch - a.pitch
+            // Ignore the sensor's tiny jitter (under ~0.05°) so a resting phone leaves the pointer alone.
+            if abs(dyaw) > 0.0009 || abs(dpitch) > 0.0009 {
+                let k = Settings.phonePointerSpeed
+                p.x -= CGFloat(dyaw * k)
+                p.y -= CGFloat(dpitch * k)
+                phoneAim = (s.yaw, s.pitch)
+            }
+        } else {
+            phoneAim = (s.yaw, s.pitch)
+        }
+        let bounds = NSScreen.screens.reduce(CGRect.null) { $0.union(CGDisplayBounds($1.displayID)) }
+        p.x = min(max(p.x, bounds.minX), bounds.maxX - 1)
+        p.y = min(max(p.y, bounds.minY), bounds.maxY - 1)
+        let dragging = s.buttons.contains(.trigger)
+        if p != cur {
+            if AXIsProcessTrusted() {
+                CGEvent(mouseEventSource: nil, mouseType: dragging ? .leftMouseDragged : .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+            } else {
+                CGWarpMouseCursorPosition(p)
+                CGAssociateMouseAndMouseCursorPosition(1)
+            }
+        }
+        func click(_ type: CGEventType, _ button: CGMouseButton) {
+            if postInOwnWindow(type, at: p) { return }
+            guard AXIsProcessTrusted() else { askForAccessibility(); return }
+            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: button)?.post(tap: .cghidEventTap)
+        }
+        if pressed.contains(.trigger) || pressed.contains(.a) { click(.leftMouseDown, .left) }
+        if released.contains(.trigger) || released.contains(.a) { click(.leftMouseUp, .left) }
+        if pressed.contains(.grip) { click(.rightMouseDown, .right) }
+        if released.contains(.grip) { click(.rightMouseUp, .right) }
+        if pressed.contains(.menu) { if workspace != nil { stopWorkspace() } else { showHome() } }
+        if abs(s.stickY) > 0.2 || abs(s.stickX) > 0.2, AXIsProcessTrusted() {
+            CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                    wheel1: Int32(-s.stickY * 40), wheel2: Int32(-s.stickX * 40), wheel3: 0)?.post(tap: .cghidEventTap)
+        }
+    }
+
+    /// Clicks on LensDeck's own windows work without any permission.
+    private func postInOwnWindow(_ type: CGEventType, at p: CGPoint) -> Bool {
+        let flipY = NSScreen.screens.first.map { $0.frame.maxY } ?? 0
+        let pt = NSPoint(x: p.x, y: flipY - p.y)
+        guard let w = NSApp.windows.first(where: { $0.isVisible && $0.frame.contains(pt) && $0.windowNumber == NSWindow.windowNumber(at: pt, belowWindowWithWindowNumber: 0) }) else { return false }
+        let kind: NSEvent.EventType
+        switch type {
+        case .leftMouseDown: kind = .leftMouseDown
+        case .leftMouseUp: kind = .leftMouseUp
+        case .rightMouseDown: kind = .rightMouseDown
+        case .rightMouseUp: kind = .rightMouseUp
+        default: return false
+        }
+        guard let e = NSEvent.mouseEvent(with: kind, location: w.convertPoint(fromScreen: pt), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                         windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return false }
+        if kind == .leftMouseDown { w.makeKeyAndOrderFront(nil) }
+        w.sendEvent(e)
+        return true
+    }
+
+    private func askForAccessibility() {
+        guard !askedAccessibility else { return }
+        askedAccessibility = true
+        let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(opts)
+        flashAnywhere("To click other apps with the phone, allow LensDeck in System Settings › Privacy & Security › Accessibility")
+        phone.hint("Allow LensDeck in Accessibility on the Mac to click other apps")
+    }
+
     // MARK: Menu
 
     private func buildMenu() {
@@ -1381,6 +1558,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         vd.keyEquivalentModifierMask = [.command, .shift]
         vd.target = self
         fileMenu.addItem(vd)
+        let ph = NSMenuItem(title: "Phone Controller…", action: #selector(showPhoneController(_:)), keyEquivalent: "p")
+        ph.keyEquivalentModifierMask = [.command, .shift]
+        ph.target = self
+        fileMenu.addItem(ph)
         fileItem.submenu = fileMenu
         main.addItem(fileItem)
 

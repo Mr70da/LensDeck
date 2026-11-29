@@ -577,6 +577,35 @@ enum YouTubeVR {
       for (const type of ['mousedown', 'mousemove', 'mouseup', 'dblclick', 'click'])
         window.addEventListener(type, e => type === 'click' ? (st.session && (e.preventDefault(), e.stopImmediatePropagation())) : onMouse(e), true);
 
+      // ---- Phone controller: point at the control bar, trigger = click, A = play/pause, B = layout,
+      // thumbstick ← → = 10 s, ↑ ↓ = zoom, grip = recenter, menu = exit.
+      let padPrev = 0, padStick = [0, 0];
+      function pad(yaw, pitch, bits, sx, sy) {
+        if (!st.session) return;
+        const nx = Math.max(0, Math.min(HW, HW / 2 - yaw * HW / 0.9));
+        const ny = Math.max(0, Math.min(HH, (HH - 64) - pitch * HH / 0.55));
+        if (Math.abs(nx - hud.cx) + Math.abs(ny - hud.cy) > 6) { hud.moved = performance.now(); hud.dirty = true; }
+        hud.cx = nx; hud.cy = ny;
+        const down = bits & ~padPrev; padPrev = bits;
+        if (down & 1) {
+          hud.moved = performance.now();
+          const hit = hud.alpha > 0.5 ? hud.rects.find(r => inside(r, hud.cx, hud.cy)) : null;
+          if (hit && hit.id === 'seek') { st.video.currentTime = (st.video.duration || 0) * Math.max(0, Math.min(1, (hud.cx - 40) / (HW - 80))); }
+          else if (hit) act(hit);
+          else if (hud.menu) hud.menu = null;
+          else togglePlay();
+          hud.dirty = true;
+        }
+        if (down & 4) togglePlay();
+        if (down & 8) cycle();
+        if (down & 2) { look.yaw = look.pitch = 0; post('recenter'); toast('Recentered'); }
+        if (down & 16) { if (st.session) st.session.end(); }
+        const s = [Math.abs(sx) > 0.7 ? Math.sign(sx) : 0, Math.abs(sy) > 0.7 ? Math.sign(sy) : 0];
+        if (s[0] && s[0] !== padStick[0]) seek(10 * s[0]);
+        if (s[1] && s[1] !== padStick[1]) post('zoom', { factor: s[1] < 0 ? 1.15 : 1 / 1.15 });
+        padStick = s;
+      }
+
       function cycle() {
         const i = MODES.indexOf(st.mode);
         st.mode = MODES[(i + 1) % MODES.length];
@@ -636,7 +665,7 @@ enum YouTubeVR {
         return st.mode.name;
       }
 
-      window.__sbsytvr = { start, cycle, togglePlay, recenter() { look.yaw = look.pitch = 0; },
+      window.__sbsytvr = { start, cycle, togglePlay, pad, recenter() { look.yaw = look.pitch = 0; },
                            get active() { return !!st.session; }, get mode() { return st.mode && st.mode.name; },
                            // Frames drawn, video frames uploaded, and average upload time since the last call.
                            stats() { const now = performance.now(), d = (now - stats.since) / 1000, v = st.video;
