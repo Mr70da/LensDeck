@@ -73,9 +73,17 @@ enum AudioBoost {
                     }
                 }
             })
+        // Newer SDKs hand back a managed tap; older ones (Xcode 16, macOS 15 SDK) an Unmanaged one.
+        #if compiler(>=6.2)
         var tap: MTAudioProcessingTap?
         guard MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks,
                                          kMTAudioProcessingTapCreationFlag_PostEffects, &tap) == noErr else { return nil }
         return tap
+        #else
+        var tap: Unmanaged<MTAudioProcessingTap>?
+        guard MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks,
+                                         kMTAudioProcessingTapCreationFlag_PostEffects, &tap) == noErr else { return nil }
+        return tap?.takeRetainedValue()
+        #endif
     }
 }
