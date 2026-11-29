@@ -49,9 +49,12 @@ Launch blockers: without these a stranger can't install, understand or trust the
 - [x] Head gestures: nod to pause, double head-turn to switch screens
 - [x] Other glasses (experimental): XREAL Air family, VITURE Pro 2, Rokid — needs testing on real hardware
 
-## v1.2 — next
+## v1.2 — done
 
-- iPhone spatial video (MV-HEVC) in 3D
+- [x] iPhone spatial video (MV-HEVC) in 3D
+
+## v1.3 — next
+
 - Signed and notarized build (needs an Apple Developer account) so it opens without the
   right-click → Open step, plus a `.dmg`
 - Homebrew cask (`brew install --cask lensdeck`)

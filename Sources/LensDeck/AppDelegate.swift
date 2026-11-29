@@ -34,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Where to continue the movie being opened (seconds), applied once it's ready.
     private var resumeAt: Double?
     private var resumedRecently = false
+    /// The movie is an iPhone / Vision Pro spatial video (two pictures, one per eye).
+    private var isSpatial = false
     /// Theater mode: normal and 3D movies on a screen inside a cinema room (C).
     private var theaterOn = Settings.theater
     /// The next episode about to start (Esc cancels).
@@ -475,6 +477,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         movieSession.begin(original: currentURL ?? url, item: item)
+        isSpatial = false
+        // iPhone spatial videos: AVFoundation can give us both eyes (macOS 14.2+).
+        if #available(macOS 14.2, *) {
+            let asset = item.asset
+            Task { @MainActor [weak self] in
+                guard await SpatialTextureSource.isSpatial(asset), let self, self.player.currentItem === item else { return }
+                self.isSpatial = true
+                self.applySpatial(announce: true)
+            }
+        }
 
         AudioBoost.attach(to: item)
         player.replaceCurrentItem(with: item)
@@ -495,7 +507,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             } else {
                 vrMode = nil
                 stereoView.mode = forcedStereo ?? StereoMode.guess(fileName: name, size: size)
-                if theaterOn { applyTheater() }
+                if isSpatial { applySpatial(announce: false) } else if theaterOn { applyTheater() }
                 stereoView.flash("\(name)\n\(stereoView.mode.rawValue) · \(Int(size.width))×\(Int(size.height)) · M format · C theater", duration: 4)
             }
             switchGlassesTo3DIfNeeded()
@@ -1152,6 +1164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         switch event.charactersIgnoringModifiers?.lowercased() {
         case "m":
+            if isSpatial { stereoView.flash("Spatial video is already 3D — C switches window / theater"); return true }
             if isTheater { stereoView.mode = stereoView.mode.next; applyTheater() }
             else if vrMode != nil { vrMode = nil } else { stereoView.mode = stereoView.mode.next }
             stereoView.flash("Format: \(stereoView.mode.rawValue)")
@@ -1191,6 +1204,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return true
     }
 
+    // MARK: Spatial video
+
+    /// Spatial video in 3D: a floating window in the dark, or the cinema room with theater mode on.
+    private func applySpatial(announce: Bool) {
+        let size = stereoView.videoSize
+        if size.width > 0 { vrView.screenAspect = size.width / size.height }
+        vrMode = theaterOn ? VRMode.spatialTheater : VRMode.spatialWindow
+        if announce {
+            stereoView.flash("Spatial video · 3D\(theaterOn ? " · theater" : "")\nC theater · R recenter · drag to look around", duration: 4)
+        }
+        switchGlassesTo3DIfNeeded()
+    }
+
     // MARK: Theater
 
     private var isTheater: Bool { vrMode?.projection == .theater }
@@ -1200,6 +1226,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func setTheater(_ on: Bool, announce: Bool) {
         theaterOn = on
         Settings.theater = on
+        if isSpatial, player.currentItem != nil {
+            applySpatial(announce: false)
+            if announce { stereoView.flash(on ? "Theater mode · C to leave" : "Spatial video window", duration: 2) }
+            return
+        }
         guard player.currentItem != nil, vrMode == nil || isTheater else {
             if announce { stereoView.flash(on ? "Theater mode on (for normal and 3D movies)" : "Theater mode off", duration: 2) }
             return

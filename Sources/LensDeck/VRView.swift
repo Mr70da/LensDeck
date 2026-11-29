@@ -69,6 +69,52 @@ final class VideoTextureSource {
     }
 }
 
+/// Both eyes of a spatial video (iPhone 15 Pro and later, Apple Vision Pro: MV-HEVC), as two Metal textures.
+/// AVFoundation decodes the two views itself; we ask for "video, left and right eye" and get one picture per eye.
+@available(macOS 14.2, *)
+final class SpatialTextureSource {
+    private let player: AVPlayer
+    private let output: AVPlayerVideoOutput
+    private var cache: CVMetalTextureCache?
+    private var current: [CVMetalTexture?] = [nil, nil]
+    private let lock = NSLock()
+
+    init(player: AVPlayer) {
+        self.player = player
+        let spec = AVVideoOutputSpecification(tagCollections: [[CMTag.mediaType(.video), CMTag.stereoView([.leftEye, .rightEye])]])
+        spec.defaultPixelBufferAttributes = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                                             kCVPixelBufferMetalCompatibilityKey as String: true]
+        output = AVPlayerVideoOutput(specification: spec)
+    }
+
+    func attach() { player.videoOutput = output }
+    func detach() { if player.videoOutput === output { player.videoOutput = nil } }
+
+    /// Newest left and right pictures (or the previous ones if no new frame arrived).
+    func textures(device: MTLDevice) -> (MTLTexture?, MTLTexture?) {
+        lock.lock(); defer { lock.unlock() }
+        if cache == nil { CVMetalTextureCacheCreate(nil, nil, device, nil, &cache) }
+        if let cache, let r = output.taggedBuffers(forHostTime: CMClockGetTime(CMClockGetHostTimeClock())) {
+            for tb in r.taggedBufferGroup {
+                guard case let .pixelBuffer(pb) = tb.buffer else { continue }
+                let eye = tb.tags.firstValue(matchingCategory: .stereoView) == .rightEye ? 1 : 0
+                var tex: CVMetalTexture?
+                CVMetalTextureCacheCreateTextureFromImage(nil, cache, pb, nil, VideoTextureSource.pixelFormat,
+                                                          CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb), 0, &tex)
+                if let tex { current[eye] = tex }
+            }
+        }
+        return (current[0].flatMap(CVMetalTextureGetTexture), current[1].flatMap(CVMetalTextureGetTexture))
+    }
+
+    /// True if the file is a spatial (stereo multiview) video.
+    static func isSpatial(_ asset: AVAsset) async -> Bool {
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+              let chars = try? await track.load(.mediaCharacteristics) else { return false }
+        return chars.contains(.containsStereoMultiviewVideo)
+    }
+}
+
 /// A 360/180 video layout the player can show.
 struct VRMode: Equatable {
     let name: String
@@ -82,6 +128,10 @@ struct VRMode: Equatable {
         VRMode(name: "YouTube 360° (2D)", projection: .eac, packing: .mono),
         VRMode(name: "YouTube 360° 3D", projection: .eac, packing: .topBottom),
     ]
+
+    /// Spatial video (iPhone / Vision Pro): a floating window in the dark, or in the cinema room.
+    static let spatialWindow = VRMode(name: "Spatial video", projection: .window, packing: .stereoTracks)
+    static let spatialTheater = VRMode(name: "Spatial video · Theater", projection: .theater, packing: .stereoTracks)
 
     /// A normal or 3D movie shown in the cinema room.
     static func theater(_ stereo: StereoMode) -> VRMode {
@@ -124,6 +174,8 @@ final class VRView: NSView, SCNSceneRendererDelegate {
     /// Width / height of one eye's picture, for the theater screen.
     var screenAspect: CGFloat = 16.0 / 9.0 { didSet { if mode?.projection == .theater, abs(screenAspect - oldValue) > 0.01 { rebuild() } } }
     private var room: SCNNode?
+    private var spatialSource: AnyObject?      // SpatialTextureSource on macOS 14.2+
+    private var spatialLast: [MTLTexture?] = [nil, nil]
     private let screenLight = SCNNode()
 
     private let scene = SCNScene()
@@ -185,8 +237,9 @@ final class VRView: NSView, SCNSceneRendererDelegate {
         eyeNodes = []
         room?.removeFromParentNode()
         room = nil
+        updateSpatialSource()
         guard let mode else { return }
-        if mode.projection == .theater { buildTheater(mode); applyEyes(); return }
+        if mode.projection == .theater || mode.projection == .window { buildTheater(mode); applyEyes(); return }
         for eye in 0..<2 {
             let geo = VRGeometry.make(mode.projection, packing: mode.packing, eye: eye)
             geo.firstMaterial?.diffuse.contents = lastTexture ?? NSColor.black
@@ -210,13 +263,28 @@ final class VRView: NSView, SCNSceneRendererDelegate {
     /// What each eye shows right now (screenshots for the README and visual tests).
     func eyeSnapshots() -> [NSImage] { views.filter { !$0.isHidden }.map { $0.snapshot() } }
 
+    private func updateSpatialSource() {
+        spatialLast = [nil, nil]
+        guard #available(macOS 14.2, *) else { return }
+        if mode?.packing == .stereoTracks {
+            let src = (spatialSource as? SpatialTextureSource) ?? SpatialTextureSource(player: player)
+            spatialSource = src
+            src.attach()
+        } else {
+            (spatialSource as? SpatialTextureSource)?.detach()
+        }
+    }
+
     // MARK: Theater
 
     /// A cinema room: you sit in the middle, the screen is 7 m ahead (about 31° wide, so the room stays in
     /// view around it), with rows of seats in front of you and walls lit by the picture.
     private func buildTheater(_ mode: VRMode) {
         let r = SCNNode()
-        let screenDist: CGFloat = 7, screenW: CGFloat = 3.9, screenH = screenW / max(screenAspect, 0.5)
+        let window = mode.projection == .window
+        // The floating window is closer and a little bigger in view (about 38°), like a large TV across the room.
+        let screenDist: CGFloat = window ? 4 : 7, screenW: CGFloat = window ? 2.75 : 3.9
+        let screenH = screenW / max(screenAspect, 0.5)
         let eyeY: CGFloat = 0, floorY: CGFloat = -1.7, ceilY: CGFloat = 3.6
         let screenY: CGFloat = 0.15            // a little above eye level, like a good seat in the middle
         let roomW: CGFloat = 12, back: CGFloat = 5
@@ -231,11 +299,22 @@ final class VRView: NSView, SCNSceneRendererDelegate {
             n.position = SCNVector3(x, y, z)
             r.addChildNode(n)
         }
+        if window {
+            // Just the picture, floating in the dark with a soft frame.
+            let glow = SCNPlane(width: screenW + 0.08, height: screenH + 0.08)
+            glow.cornerRadius = 0.06
+            let gm = SCNMaterial(); gm.lightingModel = .constant; gm.diffuse.contents = NSColor(white: 1, alpha: 0.08)
+            glow.materials = [gm]
+            let gn = SCNNode(geometry: glow)
+            gn.position = SCNVector3(0, 0, -screenDist - 0.01)
+            r.addChildNode(gn)
+        }
         let wall = lambert(NSColor(white: 0.2, alpha: 1))
         let floor = lambert(NSColor(calibratedRed: 0.2, green: 0.1, blue: 0.1, alpha: 1))
         let seat = lambert(NSColor(calibratedRed: 0.32, green: 0.05, blue: 0.07, alpha: 1))
         let depth = screenDist + back + 0.5
         let midZ = -(screenDist + 0.5) + depth / 2
+        if !window {
         box(roomW, 0.05, depth, 0, floorY, midZ, floor)                                   // floor
         box(roomW, 0.05, depth, 0, ceilY, midZ, wall)                                     // ceiling
         box(0.05, ceilY - floorY, depth, -roomW / 2, (ceilY + floorY) / 2, midZ, wall)    // left
@@ -254,14 +333,17 @@ final class VRView: NSView, SCNSceneRendererDelegate {
         }
         // Black border around the screen.
         box(screenW + 0.25, screenH + 0.25, 0.04, 0, screenY + eyeY, -screenDist - 0.06, lambert(.black))
+        }
+        let centerY = window ? 0 : screenY + eyeY
         room = r
         scene.rootNode.addChildNode(r)
+        defer { r.enumerateHierarchy { n, _ in n.categoryBitMask = 0b11 } }   // the room is seen by both eye cameras
 
         // The screen itself: one quad per eye, unlit, showing that eye's half of the frame.
         for eye in 0..<2 {
             let region: (CGFloat, CGFloat, CGFloat, CGFloat)
             switch mode.packing {
-            case .mono: region = (0, 0, 1, 1)
+            case .mono, .stereoTracks: region = (0, 0, 1, 1)
             case .topBottom: region = (0, eye == 0 ? 0 : 0.5, 1, 0.5)
             case .sideBySide: region = (eye == 0 ? 0 : 0.5, 0, 0.5, 1)
             }
@@ -273,10 +355,11 @@ final class VRView: NSView, SCNSceneRendererDelegate {
                                                          SCNMatrix4MakeTranslation(region.0, region.1, 0))
             p.materials = [m]
             let n = SCNNode(geometry: p)
-            n.position = SCNVector3(0, screenY + eyeY, -screenDist)
+            n.position = SCNVector3(0, centerY, -screenDist)
             scene.rootNode.addChildNode(n)
             eyeNodes.append(n)
         }
+        guard !window else { return }
         // Light from the screen (its color follows the picture) and a faint room light.
         let l = SCNLight()
         l.type = .omni
@@ -296,9 +379,18 @@ final class VRView: NSView, SCNSceneRendererDelegate {
 
     // Runs on SceneKit's render thread every frame, for each eye view.
     func renderer(_ renderer: any SCNSceneRenderer, updateAtTime time: TimeInterval) {
+        let spatial = mode?.packing == .stereoTracks
         if let device = renderer.device, let tex = frames.texture(device: device), tex !== lastTexture {
             lastTexture = tex
-            eyeNodes.forEach { $0.geometry?.firstMaterial?.diffuse.contents = tex }
+            if !spatial { eyeNodes.forEach { $0.geometry?.firstMaterial?.diffuse.contents = tex } }
+        }
+        // Spatial video: each eye's screen gets its own picture.
+        if spatial, #available(macOS 14.2, *), let device = renderer.device, let src = spatialSource as? SpatialTextureSource {
+            let (l, r) = src.textures(device: device)
+            for (i, t) in [l, r].enumerated() where t != nil && t !== spatialLast[i] && eyeNodes.indices.contains(i) {
+                spatialLast[i] = t
+                eyeNodes[i].geometry?.firstMaterial?.diffuse.contents = t
+            }
         }
         let head = headTracker?.orientation ?? simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
         let yaw = simd_quatf(angle: dragYaw, axis: SIMD3(0, 1, 0))
@@ -308,12 +400,12 @@ final class VRView: NSView, SCNSceneRendererDelegate {
             renderer.pointOfView?.simdOrientation = q
         }
         // In the cinema room the eyes are 64 mm apart (real depth); inside a 360° sphere they share the center.
-        let theater = mode?.projection == .theater
+        let theater = mode?.projection == .theater || mode?.projection == .window
         for (i, c) in cameras.enumerated() {
             let x: Float = theater ? (i == 0 ? -0.032 : 0.032) * (swapEyes ? -1 : 1) : 0
             c.simdPosition = q.act(SIMD3(x, 0, 0))
         }
-        if theater, let light = screenLight.light {
+        if mode?.projection == .theater, let light = screenLight.light {
             let c = frames.averageColor
             let lum = max(0.05, 0.3 * c.x + 0.6 * c.y + 0.1 * c.z)
             light.color = NSColor(calibratedRed: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: 1)

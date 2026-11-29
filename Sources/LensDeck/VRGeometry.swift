@@ -7,11 +7,14 @@ enum VRProjection {
     case equirect180   // VR180: front hemisphere only
     case eac           // YouTube's equi-angular cubemap (3x2: left front right / bottom back top, rotated)
     case theater       // a normal (or 3D) movie on a big screen inside a cinema room (built by VRView)
+    case window        // a big floating screen in the dark, like Apple Vision Pro's video window (built by VRView)
 }
 
 /// Which part of the frame one eye uses.
 enum VRPacking {
     case mono, topBottom, sideBySide
+    /// Two separate pictures, one per eye (iPhone / Vision Pro spatial video, MV-HEVC).
+    case stereoTracks
 }
 
 /// Builds the inside-out geometry for one eye. Texture coordinates are computed per vertex on the CPU,
@@ -23,7 +26,7 @@ enum VRGeometry {
         // Region of the frame for this eye: (u0, v0, du, dv), v measured from the top.
         let region: SIMD4<Float>
         switch packing {
-        case .mono:       region = SIMD4(0, 0, 1, 1)
+        case .mono, .stereoTracks: region = SIMD4(0, 0, 1, 1)
         case .topBottom:  region = SIMD4(0, eye == 0 ? 0 : 0.5, 1, 0.5)
         case .sideBySide: region = SIMD4(eye == 0 ? 0 : 0.5, 0, 0.5, 1)
         }
@@ -63,7 +66,7 @@ enum VRGeometry {
                 let dir = SIMD3(cos(lat) * sin(lon), sin(lat), -cos(lat) * cos(lon))
                 return (dir, SIMD2(s, t))
             }
-        case .theater:
+        case .theater, .window:
             break
         case .eac:
             // Each face: center, image-right axis, image-down axis, and its cell in the 3x2 grid.

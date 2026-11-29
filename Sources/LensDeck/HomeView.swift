@@ -75,7 +75,7 @@ final class HomeView: NSView {
         content.addArrangedSubview(header(status))
 
         let main = row([
-            Card("film", "Open Movie", "3D, 180° and 360° files", .openMovie, accent: .systemBlue),
+            Card("film", "Open Movie", "3D, 360° and iPhone spatial videos", .openMovie, accent: .systemBlue),
             Card("play.rectangle.fill", "YouTube", "Watch in VR: 360°, VR180, 3D", .youTube, accent: .systemRed),
             Card("globe", "Web Browser", "Any site, VR websites (WebXR)", .browser, accent: .systemTeal),
             Card("display.2", "Virtual Desktop", "Work on floating screens", .virtualDesktop, accent: .systemPurple),

@@ -14,7 +14,7 @@ enum Shortcuts {
             ("[ / ]", "3D depth closer / farther"), ("\\", "Depth back to normal"),
             ("N / P", "Next / previous movie in the folder"), ("L", "Playlist of the folder"),
             ("T", "Subtitles: next track / off"), ("Z / X", "Subtitles earlier / later"),
-            ("C", "Theater mode (cinema room)"), ("⌫", "Start from the beginning (after continuing)"),
+            ("C", "Theater mode (cinema room) · spatial video: window / theater"), ("⌫", "Start from the beginning (after continuing)"),
             ("Nod", "Play / pause (Settings › Glasses)"),
             ("Drag · scroll", "Move · zoom the picture"), ("0 or double-click", "Picture back to normal"),
             ("3", "Glasses 2D / 3D"), ("F", "Full screen"), ("D", "Move to the next screen"),

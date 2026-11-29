@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0
+
+- **iPhone spatial videos in 3D:** MV-HEVC videos from iPhone 15 Pro and later (and Apple Vision Pro) are
+  recognised when opened and shown in true 3D — each eye gets its own picture — on a big window floating in
+  the dark, or in the cinema room (C). Needs macOS 14.2 or newer.
+- Fixed: in theater mode the right eye didn't show the cinema room around the screen.
+
 ## 1.1.0
 
 - **Continue watching:** movies start where you stopped; the home screen shows how far you got.

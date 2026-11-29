@@ -35,7 +35,8 @@ monitor". LensDeck makes them shine:
 <td width="50%" valign="top">
 
 ### 🎬 A 3D cinema in your pocket
-Side‑by‑side and top‑bottom 3D movies in **true 3D**, full screen, 1920×1080 per eye — or in
+Side‑by‑side and top‑bottom 3D movies and **iPhone spatial videos** in **true 3D**, full screen,
+1920×1080 per eye — or in
 **theater mode**, on a big screen inside a dark cinema room lit by the movie. The glasses switch to 3D by
 themselves. MP4, MKV, MOV, WebM, AVI, TS.
 
@@ -124,7 +125,7 @@ Optional, for YouTube downloads and MKV files: `brew install yt-dlp ffmpeg`.
 
 ## Requirements
 
-- A Mac with macOS 13 Ventura or newer (Apple silicon or Intel)
+- A Mac with macOS 13 Ventura or newer (Apple silicon or Intel); iPhone spatial videos need macOS 14.2+
 - **RayNeo Air** glasses (made for the Air 4 Pro; other Air models should work).
   **XREAL Air / Air 2 / Air 2 Pro / Air 2 Ultra**, **VITURE Pro 2** and **Rokid** get head tracking too
   (experimental — see [Other glasses](#other-glasses-and-head-gestures)). Any other USB-C glasses work as a
@@ -194,6 +195,12 @@ turned off in Settings › Movies.
 `Movie.ar.srt`…), or use subtitles inside MKV and MP4 files. They are drawn in both eyes, a little in
 front of the picture so they're easy to read in 3D. **T** switches track, **Z / X** fix timing, and
 Settings › Movies changes their size.
+
+**iPhone spatial videos:** videos recorded in *Spatial* mode on an iPhone 15 Pro or later (or Apple
+Vision Pro) open in 3D by themselves: both eyes' pictures are read from the file and shown on a big
+window floating in the dark — like on Vision Pro, for the price of glasses. Press **C** to watch them in
+the cinema room instead. Copy them to the Mac as originals (AirDrop, Image Capture, or Photos › *File ›
+Export › Export Unmodified Original*) so both eyes are kept. Needs macOS 14.2 or newer.
 
 **Theater mode (C):** the movie plays on a big screen in a dark cinema room, with seats in front of you
 and walls lit by the picture. 3D movies stay 3D on the screen. Turn your head to look around the room.
