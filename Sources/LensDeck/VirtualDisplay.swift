@@ -27,12 +27,15 @@ final class VirtualDisplay {
     ]
     private var extraModes: [(Int, Int)] = []
 
-    init?(index: Int, name: String? = nil) {
+    /// `maxPixels`: the biggest picture it may have. Keep it small where you can: macOS starts a new screen at its
+    /// biggest size, and on Macs that drive only one external display (MacBook Neo, MacBook Air) a too-big screen
+    /// next to the glasses makes macOS drop the glasses.
+    init?(index: Int, name: String? = nil, maxPixels: CGSize = CGSize(width: 7680, height: 4320)) {
         let d = CGVirtualDisplayDescriptor()
         d.queue = DispatchQueue.main
         d.name = name ?? "Glasses Screen \(index + 1)"
-        d.maxPixelsWide = 7680
-        d.maxPixelsHigh = 4320
+        d.maxPixelsWide = UInt32(maxPixels.width)
+        d.maxPixelsHigh = UInt32(maxPixels.height)
         d.sizeInMillimeters = CGSize(width: 600, height: 340)   // a 27" monitor: macOS picks sensible text sizes
         d.vendorID = 0x5342   // "SB"
         d.productID = 0x5600 + UInt32(index)

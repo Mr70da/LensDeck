@@ -46,7 +46,16 @@ final class GlassesScreenSize {
             armed = free
             if free { registerHotKeys() } else { hotKeys.unregisterAll() }
         }
-        let want = free && Settings.glassesScreenSize < 0.995
+        // Safety stop: the glasses went away right after the stand-in screen appeared (the Mac couldn't drive both).
+        if isOn, !starting, CGDisplayIsOnline(glassesID) == 0, Date().timeIntervalSince(startedAt) < 8 {
+            stop()
+            suspendedAt = Settings.glassesScreenSize
+            NSLog("LensDeck: glasses dropped right after the 2D size screen started — not trying again until the size changes")
+            explainSuspended()
+            return
+        }
+        if let s = suspendedAt, s != Settings.glassesScreenSize { suspendedAt = nil }
+        let want = free && Settings.glassesScreenSize < 0.995 && suspendedAt == nil
         if want, !isOn, !starting { start() }
         else if !want, isOn { stop() }
         else if isOn { layoutChanged() }
@@ -139,7 +148,27 @@ final class GlassesScreenSize {
         start(on: g)
     }
 
+    /// Size at which it stopped itself (it waits until you pick another size).
+    private var suspendedAt: Double?
+    private var startedAt = Date.distantPast
+
+    private func explainSuspended() {
+        let a = NSAlert()
+        a.messageText = "The smaller 2D screen doesn't work with this setup"
+        a.informativeText = "When LensDeck added the screen it needs, macOS disconnected the glasses — this Mac can drive only so many "
+            + "screens at once. LensDeck stopped so your Mac doesn't keep flickering. Try it in Mirror mode (System Settings › Displays) "
+            + "or with the lid closed, then pick the size again."
+        a.addButton(withTitle: "OK")
+        a.addButton(withTitle: "Use 100%")
+        if a.runModal() == .alertSecondButtonReturn {
+            Settings.glassesScreenSize = 1
+            suspendedAt = nil
+            NotificationCenter.default.post(name: Form.refresh, object: nil)
+        }
+    }
+
     private func start(on g: NSScreen) {
+        startedAt = Date()
         guard DisplayCapture.hasPermission || DisplayCapture.requestPermission() else {
             NSLog("LensDeck: screen size needs Screen Recording permission")
             Settings.glassesScreenSize = 1
@@ -151,7 +180,8 @@ final class GlassesScreenSize {
             a.runModal()
             return
         }
-        guard let d = VirtualDisplay(index: 3, name: "Glasses Screen") else { NSLog("LensDeck: no virtual display"); return }
+        // The glasses' own size, sharp (HiDPI) — and no bigger, or this Mac may drop the glasses (see VirtualDisplay).
+        guard let d = VirtualDisplay(index: 3, name: "Glasses Screen", maxPixels: CGSize(width: 3840, height: 2160)) else { NSLog("LensDeck: no virtual display"); return }
         starting = true
         glassesID = g.displayID
         display = d

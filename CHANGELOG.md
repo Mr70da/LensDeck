@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.6.1
+
+- **Fix: the smaller 2D screen froze the Mac in Extend mode** on Macs that drive only one external display (like
+  MacBook Neo). The extra screen it makes started too big, macOS disconnected the glasses, LensDeck took that as
+  unplugged and started over — every few seconds. The screen now starts at the glasses' own size, and if the
+  glasses ever drop right after it starts, LensDeck stops and explains instead of trying again.
+- **Virtual Desktop follows the glasses:** if they aren't connected (or disconnect while it starts), it shows as a
+  preview in LensDeck's window instead of nothing at all; unplug them and it falls back to the preview, plug them
+  back in and it moves to them again (switching them to 3D). Before, it could stay invisible until you restarted it.
+
 ## 1.6.0
 
 - **Your Windows PC in the Virtual Desktop:** File › Windows PC… (or Windows PC on the home screen). On the PC, open

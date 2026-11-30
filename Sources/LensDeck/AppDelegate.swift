@@ -347,14 +347,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     /// Test hook (`-testGlassesScreen YES`): a fake 1920×1080 "glasses" display, to try the 2D screen size without glasses.
+    /// `-testGlassesScreen YES`; then `notifyutil`-style distributed notifications "io.github.mr70da.lensdeck.testUnplug"
+    /// / "…testPlug" take the fake glasses away and bring them back.
     private lazy var testGlasses: VirtualDisplay? = {
-        guard UserDefaults.standard.bool(forKey: "testGlassesScreen"), let d = VirtualDisplay(index: 5, name: "Test Glasses") else { return nil }
+        guard UserDefaults.standard.bool(forKey: "testGlassesScreen") else { return nil }
+        let dnc = DistributedNotificationCenter.default()
+        dnc.addObserver(forName: .init("io.github.mr70da.lensdeck.testUnplug"), object: nil, queue: .main) { [weak self] _ in
+            self?.testGlassesGone = true; self?.testGlasses = nil
+        }
+        dnc.addObserver(forName: .init("io.github.mr70da.lensdeck.testPlug"), object: nil, queue: .main) { [weak self] _ in
+            self?.testGlassesGone = false; self?.testGlasses = Self.makeTestGlasses()
+        }
+        return Self.makeTestGlasses()
+    }()
+    private var testGlassesGone = false
+    private static func makeTestGlasses() -> VirtualDisplay? {
+        guard let d = VirtualDisplay(index: 5, name: "Test Glasses") else { return nil }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { d.setResolution(width: 1920, height: 1080) }
         return d
-    }()
+    }
 
     private func glassesScreen() -> NSScreen? {
-        if let t = testGlasses { return t.screen }
+        if UserDefaults.standard.bool(forKey: "testGlassesScreen") { return testGlassesGone ? nil : testGlasses?.screen }
         let virtual = Set((workspace?.displays.map(\.displayID) ?? []) + [screenSize.displayID].compactMap { $0 })
         let screens = NSScreen.screens.filter { !virtual.contains($0.displayID) && !$0.localizedName.hasPrefix("Glasses Screen") }
         if let s = screens.first(where: { $0.localizedName.localizedCaseInsensitiveContains("rayneo") }) { return s }
@@ -435,6 +449,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.relayout()
             self.routeAudio()
             self.screenSize.sync()
+            self.placeWorkspace()
             if !self.xrActive, self.workspace == nil, !self.isFullScreen, self.window.isVisible,
                !NSScreen.screens.contains(where: { $0.visibleFrame.intersection(self.window.frame).height >= 60 }) {
                 self.bringWindowBack(to: self.window.screen ?? NSScreen.screens.first)   // fell off every screen
@@ -860,39 +875,95 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if phone.pcName != nil { w.setExtraScreen(pcStream) }
         updatePCWindow()
 
-        guard glasses.isConnected else {
-            // No glasses: a preview in this window.
+        workspace3DAskedAt = nil
+        placeWorkspace(firstTime: true)
+    }
+
+    /// When LensDeck asked the glasses to switch to 3D for the Virtual Desktop (nil: not yet, or they left).
+    private var workspace3DAskedAt: Date?
+    private var workspacePlaceRetry: DispatchWorkItem?
+
+    /// Where the Virtual Desktop shows: on the glasses when they're there (in 3D once they've switched, or as they
+    /// are after a few seconds), otherwise as a preview in this window. Runs at start and whenever screens change,
+    /// so unplugging the glasses (or them disconnecting while it starts) falls back to the preview, and plugging
+    /// them back in moves it to them again.
+    private func placeWorkspace(firstTime: Bool = false) {
+        guard let w = workspace else { return }
+        workspacePlaceRetry?.cancel()
+        func retry(after t: TimeInterval) {
+            let item = DispatchWorkItem { [weak self] in self?.placeWorkspace() }
+            workspacePlaceRetry = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: item)
+        }
+        guard let g = glassesScreen() else {
+            // Mid-switch to 3D the glasses vanish for a few seconds: wait for them.
+            if let asked = workspace3DAskedAt, Date().timeIntervalSince(asked) < 8 {
+                if firstTime { showWorkspacePreview(w, message: nil) }
+                retry(after: 0.3)
+                return
+            }
+            workspace3DAskedAt = nil
+            // Switching to 3D, the glasses vanish for a moment: only fall back once they've really gone.
+            if outputWindow != nil, !firstTime, workspaceGoneSince == nil {
+                workspaceGoneSince = Date(); retry(after: 2.5); return
+            }
+            if let since = workspaceGoneSince, Date().timeIntervalSince(since) < 2.4 { retry(after: 0.3); return }
+            workspaceGoneSince = nil
+            showWorkspacePreview(w, message: firstTime
+                ? "Glasses not found — showing a preview here. Plug them in and it moves to them."
+                : "Glasses disconnected — showing a preview here until they're back.")
+            return
+        }
+        workspaceGoneSince = nil
+        // The glasses are here: ask for 3D once, then wait (up to 4 s) for them to show 3840×1080.
+        if g.frame.width / max(g.frame.height, 1) < 3, glasses.isConnected {
+            if workspace3DAskedAt == nil {
+                workspace3DAskedAt = Date()
+                if glasses.setMode3D(true) { weSwitchedTo3D = true }
+            }
+            if Date().timeIntervalSince(workspace3DAskedAt!) < 4 {
+                if firstTime { showWorkspacePreview(w, message: nil) }
+                retry(after: 0.25)
+                return
+            }
+        }
+        if let out = outputWindow, out.contentView === w.view {
+            out.setFrame(g.frame, display: true)   // already on the glasses: keep covering them
+            return
+        }
+        w.view.removeFromSuperview()
+        let out = GlassesOutputWindow(content: w.view, screen: g)
+        out.orderFrontRegardless()
+        outputWindow = out
+        // Out of the way: the glasses have their own window, and this one would only sit on the Mac's screen.
+        if !mainWindowHidden, !isFullScreen { mainWindowHidden = true; window.orderOut(nil) }
+        if !firstTime { w.view.flash("On the glasses", duration: 1.5) }
+    }
+    private var workspaceGoneSince: Date?
+
+    /// The Virtual Desktop as a preview in this window (no glasses).
+    private func showWorkspacePreview(_ w: Workspace, message: String?) {
+        if w.view.superview !== container {
+            outputWindow?.contentView = NSView()
+            outputWindow?.orderOut(nil)
+            outputWindow = nil
+            w.view.removeFromSuperview()
             w.view.frame = container.bounds
             w.view.autoresizingMask = [.width, .height]
             container.addSubview(w.view, positioned: .above, relativeTo: nil)
-            w.view.flash("Glasses not found over USB — showing a preview here", duration: 4)
-            return
         }
-        if !glassesIn3D(), glasses.setMode3D(true) { weSwitchedTo3D = true }
-        // Out of the way: the glasses get their own window, and this one would only sit on the Mac's screen.
-        mainWindowHidden = !isFullScreen
-        if mainWindowHidden { window.orderOut(nil) }
-        // Once the glasses report 3840×1080 (or as they are, after a few seconds), cover them.
-        var waited = 0.0
-        func check() {
-            guard workspace === w else { return }
-            if let g = glassesScreen(), g.frame.width / g.frame.height >= 3 || waited >= 4 {
-                let out = GlassesOutputWindow(content: w.view, screen: g)
-                out.orderFrontRegardless()
-                outputWindow = out
-                return
-            }
-            waited += 0.25
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { check() }
-        }
-        check()
+        if mainWindowHidden { mainWindowHidden = false; window.makeKeyAndOrderFront(nil) }
+        if let message { w.view.flash(message, duration: 4) }
     }
 
     private func stopWorkspace(showHome goHome: Bool = true) {
         guard let w = workspace else { return }
         workspace = nil
+        workspacePlaceRetry?.cancel()
+        workspaceGoneSince = nil
         w.stop()
         w.view.removeFromSuperview()
+        outputWindow?.contentView = NSView()
         outputWindow?.orderOut(nil)
         outputWindow = nil
         if glasses.isConnected, glassesIn3D(), glasses.setMode3D(false) { weSwitchedTo3D = false }
