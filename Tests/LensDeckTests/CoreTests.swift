@@ -235,3 +235,35 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(s, "What's new\n•  Bold and code\n")
     }
 }
+
+final class PhoneKeyboardTests: XCTestCase {
+    /// Every key button on the phone page is one the Mac knows how to press.
+    func testPageKeysExist() {
+        let html = PhoneRemotePage.html
+        let keys = html.components(separatedBy: "data-key=\"").dropFirst().compactMap { $0.split(separator: "\"").first.map(String.init) }
+        XCTAssertEqual(keys.count > 15, true)
+        for k in keys { XCTAssertEqual(MacInput.keyCodes[k] != nil || MacInput.mediaKeys[k] != nil, true, "unknown key \(k)") }
+        XCTAssertEqual(MacInput.keyCodes["c"], 8)
+        XCTAssertEqual(MacInput.keyCodes["enter"], 36)
+    }
+
+    func testKeepAwakeModes() {
+        XCTAssertEqual(KeepAwake.Mode.allCases.count, 3)
+        XCTAssertEqual(KeepAwake.Mode(rawValue: 1), .whileConnected)
+    }
+}
+
+final class ScreenSizeTests: XCTestCase {
+    /// The smaller glasses screen: centered by default, keeps its shape, moves within the black space, never past it.
+    func testPictureRect() {
+        let area = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        XCTAssertEqual(ScreenFit.pictureRect(in: area, scale: 1, offset: .zero), area)
+        XCTAssertEqual(ScreenFit.pictureRect(in: area, scale: 0.8, offset: .zero), CGRect(x: 192, y: 108, width: 1536, height: 864))
+        // Offset (1, 1) = right and down as far as it goes (the view's y goes up, so down is y = 0).
+        XCTAssertEqual(ScreenFit.pictureRect(in: area, scale: 0.8, offset: CGPoint(x: 1, y: 1)), CGRect(x: 384, y: 0, width: 1536, height: 864))
+        XCTAssertEqual(ScreenFit.pictureRect(in: area, scale: 0.8, offset: CGPoint(x: -5, y: -5)), CGRect(x: 0, y: 216, width: 1536, height: 864))
+        // The right eye's half in 3D.
+        let right = CGRect(x: 1920, y: 0, width: 1920, height: 1080)
+        XCTAssertEqual(ScreenFit.pictureRect(in: right, scale: 0.5, offset: .zero), CGRect(x: 2400, y: 270, width: 960, height: 540))
+    }
+}

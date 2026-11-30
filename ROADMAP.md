@@ -63,7 +63,13 @@ Launch blockers: without these a stranger can't install, understand or trust the
 - [x] Homebrew cask (`brew install --cask lensdeck`), updated by the release workflow
 - [x] Phone controller: hold trigger and grip, center the pointer
 
-## v1.5 — next
+## v1.5 — done
+
+- [x] Phone as touchpad and keyboard (typing in any language, shortcuts, media keys)
+- [x] Keep the Mac awake; closed-lid use with only the glasses and the phone; open at login
+- [x] Smaller 2D glasses screen in Extend and Mirror mode
+
+## v1.6 — next
 
 - Spatial photos and a 3D photo viewer (MPO, side-by-side, 360° photos)
 - Signed and notarized build (needs an Apple Developer account) so it opens without the

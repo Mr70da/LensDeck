@@ -329,6 +329,23 @@ focus* (one 3440×1440 screen), *Laptop + 2* — and *Save Current Layout…* ke
 and looking down at the keyboard doesn't move them. The settings (⚙︎) also let you give each
 screen any shape — ultrawide 21:9, super-wide 32:9, portrait or your own size.
 
+### Smaller 2D screen
+Using the glasses as an ordinary display — Extend or Mirror, no movie, nothing in LensDeck — the picture fills the
+glasses' whole view, corners included. **Settings › Glasses › 2D screen size** (or **2D Size** on the home
+screen) makes it smaller, with black around it. LensDeck has to be open, but nothing has to play.
+
+| Shortcut (any app) | |
+|---|---|
+| ⌃⌥, / ⌃⌥. | Smaller / bigger (100% = the glasses' normal screen) |
+| ⌃⌥← ⌃⌥→ ⌃⌥↑ ⌃⌥↓ | Move the screen |
+| ⌃⌥0 | Center it |
+
+How it works: LensDeck puts a stand-in screen where the glasses are in your display arrangement and draws it on
+the glasses at the size you chose, so it needs **Screen Recording** permission. With **Accessibility** allowed,
+windows that were on the glasses move to the stand-in and back. Movies, VR websites and the Virtual Desktop
+use the full view and turn it off while they run. In Mirror mode the Mac's own screen keeps mirroring what the glasses show,
+and Mirror comes back as before at 100%.
+
 ### Phone controller
 **Phone Controller** on the home screen (or File › Phone Controller…, ⇧⌘P) shows a QR code. Scan it with
 your phone (same Wi-Fi), and the phone's browser opens LensDeck's controller page — no app needed. The first
@@ -347,12 +364,47 @@ this website* (iPhone), then **Start**. Hold the phone like a remote, point the 
 | ☰ Menu | — | Leave VR | Home screen | Leave the desktop / home |
 | ◎ Recenter | Straight ahead | Straight ahead | Straight ahead | Pointer to the middle of its screen |
 
+The **🖱 Touchpad · ⌨** tab makes the phone a touchpad and keyboard for the whole Mac — see
+[Lid closed](#lid-closed-just-the-glasses-and-your-phone).
+
 Trigger and grip stay pressed for as long as you hold them, in VR and on the Mac, so you can drag, hold to
 aim or fire in games, and grab things in VR. Mouse-look games that hide the pointer get the movement too. If the
 pointer and the phone drift apart, tap ◎ or click the thumbstick: the pointer jumps to the middle of the screen
 and wherever the phone points now becomes the middle. VR websites that vibrate their controllers make an Android phone vibrate too. Clicking *other* apps with the
 phone needs LensDeck turned on in System Settings › Privacy & Security › Accessibility (it asks once); LensDeck's
 own windows work without it. Nothing leaves your network.
+
+### Lid closed: just the glasses and your phone
+Use the Mac like a pocket computer — lid closed (in a bag or a sleeve), the glasses as its screen and the
+phone as its mouse and keyboard:
+
+1. **Once, with the lid open:** allow LensDeck in System Settings › Privacy & Security › **Accessibility**
+   (the phone can't control other apps without it), pair the phone, and turn on **Open LensDeck at login**
+   (Settings › General).
+2. **Plug the Mac into power** (a USB-C power bank works) and connect the glasses. On battery, macOS always puts
+   the Mac to sleep when the lid closes — unless you turn on **Closed lid on battery** (Settings › General, asks
+   for your password once). LensDeck then puts a closed Mac to sleep itself when you unplug the glasses or the
+   battery drops to 8%. Settings › General › *Closed lid* says ✅ when the lid can be closed.
+3. **Close the lid.** macOS keeps running on the glasses alone ("closed-display mode"), and LensDeck keeps the
+   Mac awake — no sleep, screen saver or lock — while the glasses or the phone are connected.
+4. On the phone, switch to **🖱 Touchpad · ⌨**:
+
+| | |
+|---|---|
+| Slide one finger | Move the pointer |
+| Tap · two-finger tap | Click · right-click |
+| Two fingers slide | Scroll |
+| Three fingers ← → | Next / previous space or full-screen app (like the Mac trackpad) |
+| Three fingers ↑ · ↓ | Mission Control · all windows of the current app |
+| Three-finger tap | Next window of the current app (⌘\`) |
+| Hold still, then slide | Drag (or hold **Left** / **Right**) |
+| ⌨ Type | The phone's keyboard, any language |
+| ⌘ ⌥ ⌃ ⇧ then a key | Shortcuts (one shot), e.g. ⌘ then *w* |
+| Shortcut row | ⌘⇥ apps (tap again to go further), ⌘␣ Spotlight, Mission Control, arrows, ⌘C ⌘V ⌘Z ⌘A ⌘W ⌘T, full screen, ⏯, volume |
+
+Things to know: password fields and the login window ignore typing from other apps (a macOS safeguard), so
+after a restart you log in with the lid open, unless you use automatic login. A closed Mac working hard gets
+warm: don't zip it into an insulated bag while it's busy.
 
 ### Other glasses and head gestures
 **Head gestures** (Settings › Glasses): a quick **nod** — down and back up — pauses or plays a movie or

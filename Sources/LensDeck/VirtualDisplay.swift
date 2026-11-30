@@ -27,10 +27,10 @@ final class VirtualDisplay {
     ]
     private var extraModes: [(Int, Int)] = []
 
-    init?(index: Int) {
+    init?(index: Int, name: String? = nil) {
         let d = CGVirtualDisplayDescriptor()
         d.queue = DispatchQueue.main
-        d.name = "Glasses Screen \(index + 1)"
+        d.name = name ?? "Glasses Screen \(index + 1)"
         d.maxPixelsWide = 7680
         d.maxPixelsHigh = 4320
         d.sizeInMillimeters = CGSize(width: 600, height: 340)   // a 27" monitor: macOS picks sensible text sizes

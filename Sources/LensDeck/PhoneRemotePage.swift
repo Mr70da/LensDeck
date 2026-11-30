@@ -46,6 +46,23 @@ enum PhoneRemotePage {
       #start h1 { margin: 0; font-size: 26px; }
       #start p { margin: 0; color: var(--dim); font-weight: 500; line-height: 1.45; }
       #go { background: var(--accent); color: white; border: 0; border-radius: 16px; padding: 16px 34px; font: 700 18px -apple-system, system-ui, sans-serif; }
+      .pane { flex: 1; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+      .pane[hidden] { display: none; }
+      #tabs { display: flex; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 3px; gap: 3px; }
+      #tabs button { flex: 1; border: 0; border-radius: 9px; padding: 8px 0; background: transparent; color: var(--dim); font: 600 14px -apple-system, system-ui, sans-serif; }
+      #tabs button.on { background: var(--accent); color: white; }
+      #touch { flex: 1; min-height: 160px; border-radius: 22px; background: radial-gradient(circle at 50% 40%, #1a1e36, #11142a); border: 1px solid var(--line);
+               display: flex; align-items: flex-end; justify-content: center; padding: 12px; color: var(--dim); font: 500 12px -apple-system, system-ui, sans-serif; text-align: center; touch-action: none; }
+      #touch.drag { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); }
+      #lr { display: flex; gap: 12px; }
+      #lr .btn { flex: 1; height: 64px; border-radius: 18px; font-size: 15px; }
+      .scrollx { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; touch-action: pan-x; }
+      .scrollx::-webkit-scrollbar { display: none; }
+      .k { flex: none; min-width: 48px; height: 44px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--text);
+           font: 600 15px -apple-system, system-ui, sans-serif; touch-action: manipulation; }
+      .k.on { background: var(--accent); border-color: transparent; }
+      .k:active { background: #2c3258; }
+      #kb { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; font-size: 16px; border: 0; padding: 0; resize: none; }
     </style></head>
     <body>
       <div id="start">
@@ -55,7 +72,9 @@ enum PhoneRemotePage {
         <p id="err" style="color:#f87171"></p>
       </div>
       <header><span class="dot" id="dot"></span><b>LensDeck</b><span id="aim">—</span></header>
+      <div id="tabs"><button id="tab-ctl" class="on">🎮 Controller</button><button id="tab-pad">🖱 Touchpad · ⌨</button></div>
       <div id="hint">Connecting…</div>
+      <main class="pane" id="ctl">
       <div class="btn" id="trigger" data-b="1">Trigger<small>click · hold to drag, aim or fire</small></div>
       <div class="row" id="mid">
         <div id="stick" data-b="32"><div id="knob"></div></div>
@@ -69,6 +88,33 @@ enum PhoneRemotePage {
         <div class="btn" id="menu" data-b="16">☰ Menu</div>
         <div class="btn" id="center">◎ Recenter<small>pointer to the middle</small></div>
       </div>
+      </main>
+      <main class="pane" id="pad" hidden>
+        <div id="touch">Slide to move · tap = click · hold = drag<br>Two fingers: scroll · tap = right-click<br>Three fingers: ← → spaces · ↑ Mission Control · ↓ app windows · tap = next window</div>
+        <div id="lr"><div class="btn" id="lbtn">Left</div><div class="btn" id="rbtn">Right</div></div>
+        <div class="scrollx" id="mods">
+          <button class="k" id="kbtn">⌨ Type</button>
+          <button class="k" data-mod="cmd">⌘</button><button class="k" data-mod="opt">⌥</button>
+          <button class="k" data-mod="ctrl">⌃</button><button class="k" data-mod="shift">⇧</button>
+          <button class="k" data-key="enter">⏎</button><button class="k" data-key="backspace">⌫</button>
+          <button class="k" data-key="escape">esc</button><button class="k" data-key="tab">⇥</button>
+        </div>
+        <div class="scrollx" id="keys">
+          <button class="k" data-sw="1">⌘⇥ Apps</button>
+          <button class="k" data-key="space" data-m="cmd">⌘␣ Search</button>
+          <button class="k" data-key="up" data-m="ctrl">Mission Control</button>
+          <button class="k" data-key="left">←</button><button class="k" data-key="up">↑</button>
+          <button class="k" data-key="down">↓</button><button class="k" data-key="right">→</button>
+          <button class="k" data-key="c" data-m="cmd">⌘C</button><button class="k" data-key="v" data-m="cmd">⌘V</button>
+          <button class="k" data-key="z" data-m="cmd">⌘Z</button><button class="k" data-key="a" data-m="cmd">⌘A</button>
+          <button class="k" data-key="w" data-m="cmd">⌘W</button><button class="k" data-key="t" data-m="cmd">⌘T</button>
+          <button class="k" data-key="f" data-m="ctrl,cmd">Full screen</button>
+          <button class="k" data-key="playpause">⏯</button>
+          <button class="k" data-key="volumedown">🔉</button><button class="k" data-key="volumeup">🔊</button><button class="k" data-key="mute">🔇</button>
+          <button class="k" data-ctr="1">◎ Center</button>
+        </div>
+        <textarea id="kb" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+      </main>
     <script>
     (() => {
       const $ = id => document.getElementById(id);
@@ -94,8 +140,10 @@ enum PhoneRemotePage {
       const wrap = d => { while (d > 180) d -= 360; while (d < -180) d += 360; return d; };
       function recenter() { a0 = o.a; buzz(30); if (ws && ws.readyState === 1) ws.send('{"t":"rc"}'); }
 
+      let tab = 'ctl';
+      const sendJSON = m => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); };
       function send() {
-        if (!ws || ws.readyState !== 1) return;
+        if (!ws || ws.readyState !== 1 || tab !== 'ctl') return;
         const y = o.ok ? rad(wrap(o.a - (a0 ?? o.a))) : 0, p = o.ok ? rad(Math.max(-80, Math.min(80, o.b))) : 0, r = o.ok ? rad(o.g) : 0;
         const msg = JSON.stringify({ t: 's', y: +y.toFixed(4), p: +p.toFixed(4), r: +r.toFixed(3), b: buttons, x: +stick[0].toFixed(2), z: +stick[1].toFixed(2) });
         const now = performance.now();
@@ -106,8 +154,8 @@ enum PhoneRemotePage {
       // A long press must stay a press: no text selection, magnifier, context menu or scrolling taking the touch away.
       document.addEventListener('contextmenu', e => e.preventDefault());
       document.addEventListener('selectstart', e => e.preventDefault());
-      document.addEventListener('touchstart', e => { if (e.target.closest('.btn, #stick')) e.preventDefault(); }, { passive: false });
-      document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+      document.addEventListener('touchstart', e => { if (e.target.closest('.btn, #stick, #touch')) e.preventDefault(); }, { passive: false });
+      document.addEventListener('touchmove', e => { if (!e.target.closest('.scrollx')) e.preventDefault(); }, { passive: false });
 
       // Buttons: multi-touch, held for as long as a finger is on it (two fingers on one button: until both lift).
       const held = new Map();
@@ -164,6 +212,122 @@ enum PhoneRemotePage {
         let dx = (e.clientX - cx) / R, dy = (e.clientY - cy) / R; const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; }
         stick = [dx, dy]; knob.style.transform = `translate(${dx * R}px, ${dy * R}px)`; st.classList.toggle('down', l > 0.2); send();
       }
+
+      // ---- Touchpad & keyboard: the phone as the Mac's mouse and keyboard ----
+      function showTab(t) {
+        if (t === tab) return;
+        if (tab === 'ctl') releaseAll();
+        tab = t;
+        $('ctl').hidden = t !== 'ctl'; $('pad').hidden = t !== 'pad';
+        $('tab-ctl').classList.toggle('on', t === 'ctl'); $('tab-pad').classList.toggle('on', t === 'pad');
+        $('aim').textContent = t === 'pad' ? 'touchpad' : '—';
+        $('hint').textContent = t === 'pad' ? 'Touchpad · ⌨ Type opens the keyboard' : 'Point at the screen';
+        try { localStorage.setItem('tab', t); } catch (e) {}
+      }
+      $('tab-ctl').addEventListener('click', () => showTab('ctl'));
+      $('tab-pad').addEventListener('click', () => showTab('pad'));
+      setInterval(() => { if (tab === 'pad') sendJSON({ t: 'p' }); }, 250);   // "still here", so held buttons stay held
+
+      // Movement is gathered and sent once per frame.
+      let mx = 0, my = 0, sx = 0, sy = 0;
+      (function flush() {
+        if (mx || my) { sendJSON({ t: 'm', x: +mx.toFixed(2), y: +my.toFixed(2) }); mx = my = 0; }
+        if (Math.abs(sx) >= 1 || Math.abs(sy) >= 1) { sendJSON({ t: 'w', x: Math.round(sx), y: Math.round(sy) }); sx = sy = 0; }
+        requestAnimationFrame(flush);
+      })();
+
+      const pad = $('touch'), pts = new Map();
+      let gesture = null;   // { start, moved, fingers, holdTimer, dragging }
+      pad.addEventListener('pointerdown', e => {
+        try { pad.setPointerCapture(e.pointerId); } catch (x) {}
+        pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (!gesture) gesture = { start: performance.now(), moved: 0, fingers: 1, dragging: false };
+        gesture.fingers = Math.max(gesture.fingers, pts.size);
+        clearTimeout(gesture.holdTimer);
+        if (pts.size === 1) gesture.holdTimer = setTimeout(() => {
+          // Held still: press the left button and drag until the finger lifts.
+          if (gesture && gesture.moved < 10 && pts.size === 1) { gesture.dragging = true; pad.classList.add('drag'); buzz(25); sendJSON({ t: 'mb', b: 'l', d: true }); }
+        }, 450);
+      });
+      pad.addEventListener('pointermove', e => {
+        const p = pts.get(e.pointerId); if (!p || !gesture) return;
+        const dx = e.clientX - p.x, dy = e.clientY - p.y;
+        p.x = e.clientX; p.y = e.clientY;
+        gesture.moved += Math.abs(dx) + Math.abs(dy);
+        if (pts.size >= 3) {
+          // Three fingers, like a Mac trackpad: one swipe = one gesture.
+          gesture.tx = (gesture.tx || 0) + dx / pts.size; gesture.ty = (gesture.ty || 0) + dy / pts.size;
+          if (!gesture.fired && Math.hypot(gesture.tx, gesture.ty) > 45) {
+            gesture.fired = true; buzz(20);
+            const horiz = Math.abs(gesture.tx) > Math.abs(gesture.ty);
+            // Swipe left = the space on the right (like the trackpad); up = Mission Control; down = this app's windows.
+            const k = horiz ? (gesture.tx < 0 ? 'right' : 'left') : (gesture.ty < 0 ? 'up' : 'down');
+            sendJSON({ t: 'key', k, m: ['ctrl'] });
+          }
+        }
+        else if (gesture.fingers >= 3) {}   // fingers lifting after a three-finger gesture: nothing
+        else if (pts.size === 2) { sx += dx / 2; sy += dy / 2; }
+        else if (!gesture.fired && gesture.fingers < 3) { mx += dx; my += dy; }
+      });
+      const padUp = e => {
+        if (!pts.delete(e.pointerId) || !gesture || pts.size) return;
+        const g = gesture; gesture = null;
+        clearTimeout(g.holdTimer);
+        if (g.dragging) { pad.classList.remove('drag'); sendJSON({ t: 'mb', b: 'l', d: false }); return; }
+        if (g.fired) return;
+        if (g.fingers >= 3) { if (g.moved < 30) { sendJSON({ t: 'key', k: '`', m: ['cmd'] }); buzz(8); } return; }   // ⌘` next window
+        if (performance.now() - g.start < 260 && g.moved < 12) { sendJSON({ t: 'c', b: g.fingers >= 2 ? 'r' : 'l' }); buzz(8); }
+      };
+      pad.addEventListener('pointerup', padUp); pad.addEventListener('pointercancel', padUp);
+
+      // Left / Right: held for as long as the finger is on them.
+      for (const [id, b] of [['lbtn', 'l'], ['rbtn', 'r']]) {
+        const el = $(id);
+        el.addEventListener('pointerdown', e => { try { el.setPointerCapture(e.pointerId); } catch (x) {} el.classList.add('down'); buzz(10); sendJSON({ t: 'mb', b, d: true }); });
+        const up = () => { if (!el.classList.contains('down')) return; el.classList.remove('down'); sendJSON({ t: 'mb', b, d: false }); };
+        el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up); el.addEventListener('lostpointercapture', up);
+      }
+
+      // Modifiers: tap one, then a key or a letter (one shot).
+      const mods = new Set();
+      const useMods = () => { const m = [...mods]; mods.clear(); document.querySelectorAll('[data-mod]').forEach(b => b.classList.remove('on')); return m; };
+      document.querySelectorAll('[data-mod]').forEach(b => b.addEventListener('click', () => {
+        const m = b.dataset.mod; if (mods.has(m)) mods.delete(m); else mods.add(m); b.classList.toggle('on', mods.has(m)); buzz(8);
+      }));
+      document.querySelectorAll('[data-key]').forEach(b => b.addEventListener('click', () => {
+        const m = (b.dataset.m ? b.dataset.m.split(',') : []).concat(useMods());
+        sendJSON({ t: 'key', k: b.dataset.key, m }); buzz(8);
+      }));
+      document.querySelector('[data-sw]').addEventListener('click', () => { sendJSON({ t: 'sw', back: mods.has('shift') }); useMods(); buzz(8); });
+      document.querySelector('[data-ctr]').addEventListener('click', () => { sendJSON({ t: 'ctr' }); });
+
+      // Typing: the phone's own keyboard (any language, autocorrect off) into a hidden text box. What changed in
+      // the box is sent: new text is typed on the Mac, removed characters become backspaces.
+      const kb = $('kb'), BASE = '__';
+      let prev = BASE; kb.value = BASE;
+      $('kbtn').addEventListener('click', () => {
+        if (document.activeElement === kb) { kb.blur(); return; }
+        kb.value = prev = BASE; kb.focus(); kb.setSelectionRange(BASE.length, BASE.length);
+      });
+      kb.addEventListener('focus', () => $('kbtn').classList.add('on'));
+      kb.addEventListener('blur', () => $('kbtn').classList.remove('on'));
+      kb.addEventListener('input', e => {
+        const v = kb.value; let p = 0;
+        while (p < prev.length && p < v.length && prev[p] === v[p]) p++;
+        const del = prev.length - p, ins = v.slice(p);
+        if (del > 0) sendJSON({ t: 'key', k: 'backspace', n: del, m: [] });
+        if (ins) {
+          if (mods.size) {
+            const m = useMods();
+            for (const c of ins) { const l = c.toLowerCase(); sendJSON({ t: 'key', k: c === ' ' ? 'space' : l, m: c !== l ? m.concat('shift') : m }); }
+          } else sendJSON({ t: 'k', s: ins });
+        }
+        prev = v;
+        if (v.length < BASE.length || ((v.length > 40 || v.includes('\n')) && !e.isComposing)) {
+          kb.value = prev = BASE; kb.setSelectionRange(BASE.length, BASE.length);
+        }
+      });
+      try { if (localStorage.getItem('tab') === 'pad') showTab('pad'); } catch (e) {}
 
       $('go').addEventListener('click', async () => {
         try {

@@ -381,6 +381,7 @@ struct WorkspaceLayout: Codable, Equatable {
 
 final class HotKeys {
     private var refs: [EventHotKeyRef] = []
+    private var ids: [UInt32] = []
     private static var actions: [UInt32: () -> Void] = [:]
     private static var nextID: UInt32 = 1
     private static var handlerInstalled = false
@@ -394,13 +395,15 @@ final class HotKeys {
         guard RegisterEventHotKey(UInt32(keyCode), modifiers, hkID, GetEventDispatcherTarget(), 0, &ref) == noErr,
               let ref else { return }
         refs.append(ref)
+        ids.append(id)
         Self.actions[id] = action
     }
 
     func unregisterAll() {
         refs.forEach { UnregisterEventHotKey($0) }
         refs = []
-        Self.actions = [:]
+        ids.forEach { Self.actions[$0] = nil }   // only this set's keys: another set may be registered too
+        ids = []
     }
 
     private static func installHandler() {

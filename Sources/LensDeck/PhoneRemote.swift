@@ -25,6 +25,9 @@ final class PhoneRemote {
     /// Called on the main queue.
     var onState: ((PhoneState) -> Void)?
     var onRecenter: (() -> Void)?
+    /// Touchpad and keyboard messages (`t` = m move, mb button, c click, w scroll, k text, key, sw app switcher,
+    /// ctr center, p still here), on the main queue.
+    var onInput: (([String: Any]) -> Void)?
     var onConnectionChange: ((String?) -> Void)?
 
     private var listener: NWListener?
@@ -125,6 +128,8 @@ final class PhoneRemote {
             DispatchQueue.main.async { self.onState?(s) }
         case "rc":
             DispatchQueue.main.async { self.onRecenter?() }
+        case "m", "mb", "c", "w", "k", "key", "sw", "ctr", "p":
+            DispatchQueue.main.async { self.onInput?(m) }
         default: break
         }
     }

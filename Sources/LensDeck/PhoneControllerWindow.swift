@@ -52,6 +52,7 @@ final class PhoneControllerWindow: NSWindowController {
         YouTube in VR: point at the control bar, trigger clicks · A play/pause · B layout · stick ← → 10 s.
         Movies: trigger or A play/pause · stick ← → 10 s, ↑ ↓ volume · B subtitles · grip recenter · menu home.
         Mac and Virtual Desktop: an air mouse · trigger = left button, grip = right button, hold to drag or fire in games · stick scrolls · ◎ or stick click centers the pointer.
+        Touchpad · ⌨ tab: the phone is the Mac's touchpad and keyboard — enough to use it with the lid closed.
         """)
         map.font = .systemFont(ofSize: 12)
         map.textColor = .secondaryLabelColor

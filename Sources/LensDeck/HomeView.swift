@@ -7,7 +7,7 @@ import AVFoundation
 final class HomeView: NSView {
     enum Action {
         case openMovie, youTube, browser, virtualDesktop
-        case glasses3D, fullScreen, nextScreen
+        case glasses3D, fullScreen, nextScreen, screenSize
         case volumeDown, volumeUp, settings, shortcuts, setupGuide, quit, phone
         case recent(URL)
     }
@@ -19,6 +19,7 @@ final class HomeView: NSView {
         var headTracking = false
         var volume: Float = 1
         var phone: String?
+        var screenSize: Double = 1
     }
 
     var onAction: ((Action) -> Void)?
@@ -87,6 +88,8 @@ final class HomeView: NSView {
         glasses.highlighted = status.glassesIn3D
         content.addArrangedSubview(section("Glasses", row([
             glasses,
+            Pill(status.screenSize >= 0.995 ? "2D Size: 100%" : "2D Size: \(Int((status.screenSize * 100).rounded()))%",
+                 "rectangle.inset.filled", .screenSize),
             Pill("Full Screen", "arrow.up.left.and.arrow.down.right", .fullScreen),
             Pill("Next Screen", "rectangle.on.rectangle", .nextScreen),
             Pill(status.phone.map { "Phone: \($0)" } ?? "Phone Controller", "iphone.gen3.radiowaves.left.and.right", .phone),

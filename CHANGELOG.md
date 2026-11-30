@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.5.0
+
+- **Phone as touchpad and keyboard:** a second tab on the phone controller turns it into the Mac's touchpad
+  (slide, tap to click, two fingers to scroll or right-click, hold to drag, holdable Left and Right buttons,
+  three-finger swipes for spaces, Mission Control and app windows like the Mac trackpad, three-finger tap for
+  the next window)
+  and keyboard — type in any language with the phone's own keyboard, plus ⌘ ⌥ ⌃ ⇧, ⌘⇥ app switching,
+  Spotlight, Mission Control, arrows, copy/paste, full screen, play/pause and volume.
+- **Keep the Mac awake:** no sleep, screen saver or lock while the glasses or the phone are connected
+  (Settings › General: off, while connected, or always). Plugged in with the glasses connected you can close
+  the lid — the Mac keeps running on the glasses and the phone is its mouse and keyboard. Settings shows
+  whether the lid can be closed right now. On battery macOS sleeps when the lid closes; **Closed lid on battery**
+  turns that off (asks for your password), and LensDeck then puts a closed Mac to sleep itself when the glasses
+  are unplugged or the battery is low.
+- **Smaller 2D screen on the glasses:** using the glasses as a plain display (Extend or Mirror), with nothing playing,
+  Settings › Glasses › 2D screen size (or the home screen's 2D Size button) shrinks the picture to 50–95% with
+  black around it — the glasses' blurry edges and corners stay empty. ⌃⌥, and ⌃⌥. change the size from any app,
+  ⌃⌥ arrows move the screen, ⌃⌥0 centers it. Movies, VR websites and the Virtual Desktop still use the full view.
+  Needs Screen Recording permission; with Accessibility, the windows already on the glasses come along.
+- **Open LensDeck at login** (Settings › General), so the phone controller is ready after a restart.
+
 ## 1.4.0
 
 - **Automatic updates:** LensDeck checks GitHub once a day and, when there's a new version, shows what's new

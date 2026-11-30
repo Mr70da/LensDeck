@@ -17,6 +17,8 @@ final class DisplayCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     /// Pixel size of the last frame (width / height = the panel's shape).
     private(set) var frameSize = CGSize(width: 16, height: 9)
     var onError: ((String) -> Void)?
+    /// Every new frame, on the capture queue (for drawing it without Metal).
+    var onFrame: ((CVPixelBuffer) -> Void)?
 
     init(displayID: CGDirectDisplayID) {
         self.displayID = displayID
@@ -103,6 +105,7 @@ final class DisplayCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         latestChanged = true
         frameSize = CGSize(width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb))
         lock.unlock()
+        onFrame?(pb)
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {

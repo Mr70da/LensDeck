@@ -44,9 +44,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// When the phone last sent anything, so a held button is let go if the phone goes quiet (screen off, Wi-Fi gone).
     private var lastPhoneAt = Date.distantPast
     private var phoneWatchdog: Timer?
-    /// Air mouse: the leftover fraction of a pixel, so slow aiming still moves, and the last click for double-clicks.
-    private var phoneCarry = CGPoint.zero
-    private var lastPhoneClick: (at: Date, p: CGPoint, count: Int64) = (.distantPast, .zero, 0)
+    /// The Mac's pointer and keyboard, driven by the phone (air mouse, touchpad, keyboard).
+    private let macInput = MacInput()
+    /// No sleep while the glasses or the phone are in use (also lets the lid stay closed).
+    private let keepAwake = KeepAwake()
+    /// A smaller 2D glasses screen in plain Extend use (Settings › Glasses › 2D screen size).
+    private let screenSize = GlassesScreenSize()
     /// The movie is an iPhone / Vision Pro spatial video (two pictures, one per eye).
     private var isSpatial = false
     /// Theater mode: normal and 3D movies on a screen inside a cinema room (C).
@@ -156,12 +159,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         phone.onRecenter = { [weak self] in self?.phoneRecenter() }
         phone.onConnectionChange = { [weak self] name in
             guard let self else { return }
-            if name == nil { self.releasePhoneButtons() }
+            if name == nil { self.releasePhoneButtons(); self.macInput.releaseAll() }
+            self.updateKeepAwake()
             self.phoneWindow?.update(url: self.phone.url, phone: name, error: self.phone.error)
             if self.homeVisible { self.refreshHome() }
             if let name { self.flashAnywhere("📱 \(name) connected — point and press the trigger") }
         }
         if Settings.phoneController { phone.start() }
+        phone.onInput = { [weak self] in self?.phoneInput($0) }
+        macInput.ownWindow = { [weak self] type, p, clicks in self?.postInOwnWindow(type, at: p, clicks: clicks) ?? false }
+        macInput.needAccess = { [weak self] in self?.askForAccessibility() }
+        updateKeepAwake()
+        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.updateKeepAwake(); self?.screenSize.sync() }
+        screenSize.glassesScreen = { [weak self] in self?.glassesScreen() }
+        // Movies, VR websites and the Virtual Desktop use the glasses themselves: the normal full screen then.
+        screenSize.isBlocked = { [weak self] in
+            guard let self else { return true }
+            return self.workspace != nil || self.xrActive || self.player.currentItem != nil
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.screenSize.sync() }
         browserHaptics = { [weak self] ms in self?.phone.vibrate(milliseconds: ms) }
         headTracker.gestures.onDoubleTurn = { [weak self] side in self?.doubleTurned(side) }
 
@@ -269,6 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if glasses.isConnected, weSwitchedTo3D || glassesIn3D() { glasses.setMode3D(false) }
         lockPointer(false)   // never leave the Mac's pointer frozen
         workspace?.stop()     // remove the virtual screens (their windows go back to the Mac's screen)
+        screenSize.stop(immediately: true)
         remuxer?.cancel()
         fetcher?.cancel()
         movieSession?.save()
@@ -316,10 +333,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    /// Test hook (`-testGlassesScreen YES`): a fake 1920×1080 "glasses" display, to try the 2D screen size without glasses.
+    private lazy var testGlasses: VirtualDisplay? = {
+        guard UserDefaults.standard.bool(forKey: "testGlassesScreen"), let d = VirtualDisplay(index: 5, name: "Test Glasses") else { return nil }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { d.setResolution(width: 1920, height: 1080) }
+        return d
+    }()
+
     private func glassesScreen() -> NSScreen? {
-        let virtual = Set(workspace?.displays.map(\.displayID) ?? [])
+        if let t = testGlasses { return t.screen }
+        let virtual = Set((workspace?.displays.map(\.displayID) ?? []) + [screenSize.displayID].compactMap { $0 })
         let screens = NSScreen.screens.filter { !virtual.contains($0.displayID) && !$0.localizedName.hasPrefix("Glasses Screen") }
         if let s = screens.first(where: { $0.localizedName.localizedCaseInsensitiveContains("rayneo") }) { return s }
+        // RayNeo glasses call themselves "SmartGlasses"; with the lid closed they're the only screen.
+        if let s = screens.first(where: { $0.localizedName.localizedCaseInsensitiveContains("glasses") && !$0.localizedName.hasPrefix("Test") }),
+           CGDisplayIsBuiltin(s.displayID) == 0 { return s }
         if let s = screens.first(where: { $0.frame.width / $0.frame.height >= 3 }) { return s }   // 3840x1080
         if screens.count > 1 { return screens[1] }   // any external display
         return nil
@@ -382,6 +410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func screensChanged() {
+        updateKeepAwake()
         // Fires when the glasses switch 2D <-> 3D (1920x1080 <-> 3840x1080) or get plugged in.
         relayout()
         refitOutputWindow()
@@ -392,6 +421,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard let self else { return }
             self.relayout()
             self.routeAudio()
+            self.screenSize.sync()
             if !self.xrActive, self.workspace == nil, !self.isFullScreen, self.window.isVisible,
                !NSScreen.screens.contains(where: { $0.visibleFrame.intersection(self.window.frame).height >= 60 }) {
                 self.bringWindowBack(to: self.window.screen ?? NSScreen.screens.first)   // fell off every screen
@@ -433,6 +463,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if workspace != nil { stopWorkspace(showHome: false) }
         hideHome()
         if browsing { closeBrowser(showHomeIfIdle: false) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.screenSize.sync() }
         // Our own recent list (macOS's recent documents skips types like MKV); newest first, 8 kept.
         var recent = UserDefaults.standard.stringArray(forKey: "recentMovies") ?? []
         recent.removeAll { $0 == url.path }
@@ -640,6 +671,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// `done` answers the page once the glasses show 3840x1080 (or after a few seconds regardless).
     private func startWebXR(_ done: @escaping (String?) -> Void) {
         xrActive = true
+        screenSize.sync()
         xrWasFullScreen = isFullScreen
         xrWindowBefore = (window.screen?.displayID, window.frame)
         xrAudioOnGlasses = AudioRouting.defaultOutput().map {
@@ -697,6 +729,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func endWebXR() {
         guard xrActive else { return }
         xrActive = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.screenSize.sync() }
         lockPointer(false)
         if glasses.isConnected, glassesIn3D(), glasses.setMode3D(false) { weSwitchedTo3D = false }
         if !xrWasFullScreen, isFullScreen { window.toggleFullScreen(nil) }
@@ -807,6 +840,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         w.onExit = { [weak self] in self?.stopWorkspace() }
         w.onError = { [weak self] msg in self?.workspace?.view.flash(msg, duration: 6) }
         workspace = w
+        screenSize.sync()   // the Virtual Desktop takes over the glasses (and the ⌃⌥ shortcuts)
         headTracker.start()
         NSCursor.unhide()
         w.start()
@@ -853,6 +887,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
         if goHome { showHome() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.screenSize.sync() }
     }
 
     /// Keeps the glasses' window covering the glasses when they switch 2D/3D.
@@ -903,7 +938,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .map { URL(fileURLWithPath: $0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
         home.reload(recent: recent, status: HomeView.Status(
             glassesOnUSB: glasses.isConnected, glassesScreen: glassesScreen() != nil, glassesIn3D: glassesIn3D(),
-            headTracking: headTracker.isActive, volume: volume, phone: phone.phoneName))
+            headTracking: headTracker.isActive, volume: volume, phone: phone.phoneName, screenSize: Settings.glassesScreenSize))
     }
 
     private func homeAction(_ action: HomeView.Action) {
@@ -915,6 +950,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .glasses3D:
             toggleGlasses3D()
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.refreshHome() }
+        case .screenSize:
+            // 100 → 90 → 80 → 70 → 60 → 100%
+            let now = Int((Settings.glassesScreenSize * 100).rounded())
+            Settings.glassesScreenSize = now <= 60 ? 1 : Double((now - 1) / 10 * 10) / 100
+            Settings.notify()
+            NotificationCenter.default.post(name: Form.refresh, object: nil)
         case .fullScreen: window.toggleFullScreen(nil)
         case .nextScreen: moveToNextScreen(nil)
         case .volumeDown: volumeDown(nil)
@@ -970,6 +1011,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// A setting changed in the Settings window: apply it to whatever is running.
     @objc private func settingsChanged() {
+        updateKeepAwake()
         if Settings.volume != volume { setVolume(Settings.volume, quiet: true) }
         stereoView.depthShift = CGFloat(Settings.depthSteps * 3)
         stereoView.swapEyes = Settings.swapEyes
@@ -980,6 +1022,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if Settings.otherGlasses { headTracker.start() }
         if Settings.theater != theaterOn { setTheater(Settings.theater, announce: false) }
         workspace?.reloadSettings()
+        screenSize.sync()
         if homeVisible { refreshHome() }
     }
 
@@ -1416,26 +1459,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Air mouse: the pointer jumps to the middle of the screen it's on, and the phone's current direction becomes "the middle".
     private func centerPointer() {
         phoneAim = nil
-        phoneCarry = .zero
-        guard let cur = CGEvent(source: nil)?.location else { return }
-        let screen = NSScreen.screens.first { CGDisplayBounds($0.displayID).contains(cur) } ?? NSScreen.main
-        guard let screen else { return }
-        let b = CGDisplayBounds(screen.displayID)
-        let c = CGPoint(x: b.midX, y: b.midY)
-        let held = lastPhone.buttons
-        if AXIsProcessTrusted() {
-            let type: CGEventType = held.contains(.trigger) ? .leftMouseDragged : held.contains(.grip) ? .rightMouseDragged : .mouseMoved
-            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: c, mouseButton: held.contains(.grip) ? .right : .left)?.post(tap: .cghidEventTap)
-        } else {
-            CGWarpMouseCursorPosition(c)
-            CGAssociateMouseAndMouseCursorPosition(1)
-        }
+        macInput.center()
         flashAnywhere("Pointer centered")
         phone.vibrate(milliseconds: 25)
     }
 
     private var phoneDrivesMovie: Bool {
         workspace == nil && !homeVisible && !browsing && player.currentItem != nil && (NSApp.isActive || window.isVisible)
+    }
+
+    /// Keep the Mac awake while the glasses (on USB or as a display) or the phone are connected (Settings › General).
+    private func updateKeepAwake() {
+        let glassesOn = glasses.isConnected || glassesScreen() != nil
+        keepAwake.update(glasses: glassesOn, phone: phone.phoneName != nil)
+        keepAwake.guardClosedLid(glassesConnected: glassesOn)
+    }
+
+    /// The phone's touchpad and keyboard: they always drive the Mac itself (LensDeck's own shortcuts work too,
+    /// since its keys arrive like a real keyboard's).
+    private func phoneInput(_ m: [String: Any]) {
+        phoneHeard()
+        func num(_ k: String) -> Double { (m[k] as? Double) ?? (m[k] as? Int).map(Double.init) ?? 0 }
+        let button: CGMouseButton = (m["b"] as? String) == "r" ? .right : .left
+        switch m["t"] as? String {
+        case "m":
+            // Faster swipes go further (like a laptop touchpad's acceleration).
+            let dx = num("x"), dy = num("y"), v = hypot(dx, dy)
+            let gain = Settings.touchpadSpeed * (1 + min(v / 14, 2.5))
+            macInput.move(by: CGPoint(x: dx * gain, y: dy * gain))
+        case "mb": macInput.button(button, down: (m["d"] as? Bool) ?? false)
+        case "c": macInput.click(button)
+        case "w": macInput.scroll(dx: -num("x") * 2, dy: -num("y") * 2)
+        case "k": if let text = m["s"] as? String, !text.isEmpty { macInput.type(String(text.prefix(2000))) }
+        case "key":
+            let mods = (m["m"] as? [String]) ?? []
+            for _ in 0..<min(max(Int(num("n")), 1), 200) {
+                if let k = m["k"] as? String, !macInput.key(k, mods: mods), k.count == 1 {
+                    macInput.type(k)      // a character without a key code (é, ا…): type it
+                }
+            }
+        case "sw": macInput.appSwitcher(backwards: (m["back"] as? Bool) ?? false)
+        case "ctr": centerPointer()
+        default: break                    // "p": the touchpad is open, nothing to do
+        }
+    }
+
+    /// Something arrived from the phone: a held button stays held only while the phone keeps talking.
+    private func phoneHeard() {
+        lastPhoneAt = Date()
+        guard phoneWatchdog == nil else { return }
+        // The page sends at least 4 times a second; a second of silence with a button held means the phone is gone.
+        phoneWatchdog = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
+            guard let self, !self.lastPhone.buttons.isEmpty || self.macInput.left || self.macInput.right,
+                  Date().timeIntervalSince(self.lastPhoneAt) > 1.0 else { return }
+            self.releasePhoneButtons()
+            self.macInput.releaseAll()
+        }
     }
 
     /// Let go of every phone button (the phone disconnected or stopped sending), so nothing stays held down.
@@ -1449,14 +1528,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// Where each phone message goes: the page's VR, the movie, or the Mac's pointer.
     private func phoneState(_ s: PhoneState) {
-        lastPhoneAt = Date()
-        if phoneWatchdog == nil {
-            // The page sends at least 4 times a second; a second of silence with a button held means the phone is gone.
-            phoneWatchdog = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
-                guard let self, !self.lastPhone.buttons.isEmpty, Date().timeIntervalSince(self.lastPhoneAt) > 1.0 else { return }
-                self.releasePhoneButtons()
-            }
-        }
+        if Date().timeIntervalSince(lastPhoneAt) > 0.5 { phoneAim = nil }   // the phone was on its touchpad: no jump
+        phoneHeard()
         let pressed = s.buttons.subtracting(lastPhone.buttons), released = lastPhone.buttons.subtracting(s.buttons)
         defer { lastPhone = s }
         if browsing, xrActive {
@@ -1511,11 +1584,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Air mouse: turning the phone moves the Mac's pointer. Trigger (or A) is the left button and grip the right one:
     /// they stay down while you hold them, so you can drag, hold to aim or fire in games, and long-press.
     /// Thumbstick ↑ ↓ ← → scrolls, a thumbstick click (or ◎) puts the pointer back in the middle of the screen.
-    /// Games that hide the pointer read the movement itself, which is sent with every move.
     /// Using other apps needs Accessibility permission (asked once); LensDeck's own windows work without it.
     private func airMouse(_ s: PhoneState, pressed: PhoneState.Buttons, released: PhoneState.Buttons) {
-        guard let cur = CGEvent(source: nil)?.location else { return }
-        var d = CGPoint.zero
         if let a = phoneAim {
             var dyaw = s.yaw - a.yaw
             if dyaw > .pi { dyaw -= 2 * .pi } else if dyaw < -.pi { dyaw += 2 * .pi }
@@ -1523,68 +1593,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // Ignore the sensor's tiny jitter (under ~0.05°) so a resting phone leaves the pointer alone.
             if abs(dyaw) > 0.0009 || abs(dpitch) > 0.0009 {
                 let k = Settings.phonePointerSpeed
-                d = CGPoint(x: -dyaw * k + phoneCarry.x, y: -dpitch * k + phoneCarry.y)
+                macInput.move(by: CGPoint(x: -dyaw * k, y: -dpitch * k))
                 phoneAim = (s.yaw, s.pitch)
             }
         } else {
             phoneAim = (s.yaw, s.pitch)
         }
-        let step = CGPoint(x: d.x.rounded(.towardZero), y: d.y.rounded(.towardZero))
-        phoneCarry = CGPoint(x: d.x - step.x, y: d.y - step.y)
-
         let left = s.buttons.contains(.trigger) || s.buttons.contains(.a)
         let wasLeft = lastPhone.buttons.contains(.trigger) || lastPhone.buttons.contains(.a)
-        let right = s.buttons.contains(.grip), wasRight = lastPhone.buttons.contains(.grip)
-        let trusted = AXIsProcessTrusted()
-
-        let bounds = NSScreen.screens.reduce(CGRect.null) { $0.union(CGDisplayBounds($1.displayID)) }
-        var p = CGPoint(x: cur.x + step.x, y: cur.y + step.y)
-        p.x = min(max(p.x, bounds.minX), bounds.maxX - 1)
-        p.y = min(max(p.y, bounds.minY), bounds.maxY - 1)
-
-        func event(_ type: CGEventType, _ button: CGMouseButton, delta: CGPoint = .zero, clicks: Int64 = 1) -> CGEvent? {
-            guard let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: button) else { return nil }
-            e.setIntegerValueField(.mouseEventDeltaX, value: Int64(delta.x))
-            e.setIntegerValueField(.mouseEventDeltaY, value: Int64(delta.y))
-            if type != .mouseMoved { e.setIntegerValueField(.mouseEventClickState, value: clicks) }
-            return e
-        }
-
-        if step != .zero {
-            let type: CGEventType = left ? .leftMouseDragged : right ? .rightMouseDragged : .mouseMoved
-            if trusted {
-                event(type, right && !left ? .right : .left, delta: step)?.post(tap: .cghidEventTap)
-            } else {
-                CGWarpMouseCursorPosition(p)
-                CGAssociateMouseAndMouseCursorPosition(1)
-                if type != .mouseMoved { _ = postInOwnWindow(type, at: p) }
-            }
-        }
-
-        func button(_ type: CGEventType, _ b: CGMouseButton) {
-            var clicks: Int64 = 1
-            if type == .leftMouseDown || type == .rightMouseDown {
-                // Two presses close together (in time and place) are a double-click, three a triple-click.
-                let l = lastPhoneClick
-                if Date().timeIntervalSince(l.at) < NSEvent.doubleClickInterval, hypot(p.x - l.p.x, p.y - l.p.y) < 8 { clicks = min(l.count + 1, 3) }
-                lastPhoneClick = (Date(), p, clicks)
-            } else {
-                clicks = lastPhoneClick.count
-            }
-            if trusted { event(type, b, clicks: clicks)?.post(tap: .cghidEventTap); return }
-            if postInOwnWindow(type, at: p, clicks: clicks) { return }
-            askForAccessibility()
-        }
-        if left, !wasLeft { button(.leftMouseDown, .left) }
-        if !left, wasLeft { button(.leftMouseUp, .left) }
-        if right, !wasRight { button(.rightMouseDown, .right) }
-        if !right, wasRight { button(.rightMouseUp, .right) }
+        if left != wasLeft { macInput.button(.left, down: left) }
+        if pressed.contains(.grip) { macInput.button(.right, down: true) }
+        if released.contains(.grip) { macInput.button(.right, down: false) }
         if pressed.contains(.stick) { centerPointer() }
         if pressed.contains(.menu) { if workspace != nil { stopWorkspace() } else { showHome() } }
-        if abs(s.stickY) > 0.2 || abs(s.stickX) > 0.2, trusted {
-            CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
-                    wheel1: Int32(-s.stickY * 40), wheel2: Int32(-s.stickX * 40), wheel3: 0)?.post(tap: .cghidEventTap)
-        }
+        if abs(s.stickY) > 0.2 || abs(s.stickX) > 0.2 { macInput.scroll(dx: -s.stickX * 40, dy: -s.stickY * 40) }
     }
 
     /// Clicks and drags on LensDeck's own windows work without any permission.

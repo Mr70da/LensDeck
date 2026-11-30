@@ -133,6 +133,30 @@ enum Settings {
     }
 
     // Other glasses (experimental head tracking)
+    /// KeepAwake.Mode: 0 off, 1 while the glasses or the phone are connected, 2 always while LensDeck is open.
+    static var keepAwake: Int {
+        get { d.object(forKey: "keepAwake") as? Int ?? 1 }
+        set { d.set(newValue, forKey: "keepAwake") }
+    }
+    /// Phone touchpad speed (pointer pixels per finger pixel, before acceleration).
+    static var touchpadSpeed: Double {
+        get { d.object(forKey: "touchpadSpeed") as? Double ?? 1.6 }
+        set { d.set(newValue, forKey: "touchpadSpeed") }
+    }
+    /// Size of the glasses' 2D screen in plain Extend use (0.5…1; 1 = the glasses' normal full picture).
+    static var glassesScreenSize: Double {
+        get { d.object(forKey: "glassesScreenSize") == nil ? 1 : d.double(forKey: "glassesScreenSize") }
+        set { d.set(min(max((newValue * 100).rounded() / 100, 0.5), 1), forKey: "glassesScreenSize") }
+    }
+    /// Where the smaller screen sits in the black space around it (-1…1; 0 = centered; y + = lower).
+    static var glassesScreenOffsetX: Double {
+        get { d.double(forKey: "glassesScreenOffsetX") }
+        set { d.set(min(max(newValue, -1), 1), forKey: "glassesScreenOffsetX") }
+    }
+    static var glassesScreenOffsetY: Double {
+        get { d.double(forKey: "glassesScreenOffsetY") }
+        set { d.set(min(max(newValue, -1), 1), forKey: "glassesScreenOffsetY") }
+    }
     /// Check GitHub for a new LensDeck once a day and offer to install it.
     static var autoUpdate: Bool {
         get { d.object(forKey: "autoUpdate") as? Bool ?? true }
@@ -158,7 +182,8 @@ enum Settings {
                   "workspaceScreens", "workspaceFollow", "workspaceHeadSpeed", "workspaceSteady", "workspaceStopAtEdges",
                   "workspaceMouseFollows", "workspaceDistance", "workspaceScale", "workspaceResolutions",
                   "subtitlesOn", "subtitleSize", "resume", "autoPlayNext", "theater", "nodToPause", "turnToSwitch",
-                  "workspaceCurved", "otherGlasses", "invertYaw", "invertPitch"] {
+                  "workspaceCurved", "otherGlasses", "invertYaw", "invertPitch",
+                  "glassesScreenSize", "glassesScreenOffsetX", "glassesScreenOffsetY"] {
             d.removeObject(forKey: k)
         }
         notify()
@@ -199,6 +224,21 @@ final class SettingsWindowController: NSWindowController {
                      format: { "\(Int($0))%" + ($0 > 100 ? " boost" : "") })
             f.check("Switch the glasses to 3D by themselves", "When a 3D, 180° or 360° movie starts, and back to 2D on the home screen and when you quit.",
                     { Settings.autoGlasses3D }, { Settings.autoGlasses3D = $0 })
+            f.segments("Keep the Mac awake", KeepAwake.Mode.allCases.map(\.title), { Settings.keepAwake }, { Settings.keepAwake = $0 })
+            f.info("Closed lid", { KeepAwake.closedLidStatus })
+            f.check("Closed lid on battery", "On battery macOS sleeps when the lid closes. This turns that off (asks for your password); "
+                    + "LensDeck then puts the Mac to sleep itself when the lid is closed and the glasses are unplugged or the battery is low. "
+                    + "Keep LensDeck open while it's on.",
+                    { KeepAwake.batteryLidMode }, { on in
+                        if let error = KeepAwake.setBatteryLidMode(on) {
+                            let a = NSAlert(); a.messageText = "Couldn't change it"; a.informativeText = error; a.runModal()
+                        }
+                        NotificationCenter.default.post(name: Form.refresh, object: nil)
+                    })
+            f.check("Open LensDeck at login", "So the phone controller is ready after the Mac restarts.",
+                    { KeepAwake.opensAtLogin }, { KeepAwake.opensAtLogin = $0 })
+            f.note("No sleep, screen saver or lock while it's on, so the glasses stay lit and the phone can always reach the Mac. "
+                   + "Plugged in with the glasses connected, you can close the lid and use the phone as mouse and keyboard.")
             f.check("Check for updates automatically", "Once a day LensDeck looks for a new version on GitHub and offers to install it.",
                     { Settings.autoUpdate }, { Settings.autoUpdate = $0 })
             f.info("Version", { AppInfo.version })
@@ -245,6 +285,10 @@ final class SettingsWindowController: NSWindowController {
                     { Settings.curved }, { Settings.curved = $0 })
         }
         tab("Glasses", "eyeglasses") { f in
+            f.slider("2D screen size", 50...100, { Settings.glassesScreenSize * 100 }, { Settings.glassesScreenSize = $0 / 100 },
+                     format: { $0 >= 99.5 ? "100% (normal)" : "\(Int($0))%" }, step: 5)
+            f.note("Using the glasses as an extended display, with nothing playing in LensDeck: a smaller screen "
+                   + "with black around it. ⌃⌥, / ⌃⌥. smaller / bigger · ⌃⌥ arrows move it · ⌃⌥0 centers it.")
             f.check("Nod to pause", "A quick nod (down and up) pauses or plays a movie.", { Settings.nodToPause }, { Settings.nodToPause = $0 })
             f.check("Double head-turn to switch screens", "In the Virtual Desktop, turn your head quickly twice to one side to bring the next screen in front of you.",
                     { Settings.turnToSwitch }, { Settings.turnToSwitch = $0 })
@@ -252,6 +296,8 @@ final class SettingsWindowController: NSWindowController {
                     { Settings.otherGlasses }, { Settings.otherGlasses = $0 })
             f.check("Reverse left / right", "If turning your head moves the picture the wrong way.", { Settings.invertYaw }, { Settings.invertYaw = $0 })
             f.check("Reverse up / down", "If looking up moves the picture the wrong way.", { Settings.invertPitch }, { Settings.invertPitch = $0 })
+            f.slider("Phone touchpad speed", 0.5...4, { Settings.touchpadSpeed }, { Settings.touchpadSpeed = $0 },
+                     format: { $0 < 1.2 ? "slow" : $0 < 2.4 ? "normal" : "fast" }, step: 0.1)
             f.slider("Phone pointer speed", 500...4000, { Settings.phonePointerSpeed }, { Settings.phonePointerSpeed = $0 },
                      format: { $0 < 1200 ? "slow" : $0 < 2200 ? "normal" : "fast" }, step: 100)
             f.info("Head tracking", { GlassesRegistry.connectedName.map { "✅  \($0)" } ?? "No supported glasses on USB" })
