@@ -3,8 +3,8 @@
 #   brew install --cask lensdeck
 # The release workflow updates version and sha256 after every release.
 cask "lensdeck" do
-  version "1.6.1"
-  sha256 "07b55141c4dbbbc852da93db64898a4dce0da9df9cdaaa8b709f7a5787d24851"
+  version "1.6.2"
+  sha256 "7c7b806756e47a04dd9e8300235e48ca9b7c53ad120f8ef7e68041768375dc2b"
 
   url "https://github.com/Mr70da/LensDeck/releases/download/v#{version}/LensDeck-#{version}.zip"
   name "LensDeck"
