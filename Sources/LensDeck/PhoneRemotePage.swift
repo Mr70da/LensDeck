@@ -254,18 +254,7 @@ enum PhoneRemotePage {
         const dx = e.clientX - p.x, dy = e.clientY - p.y;
         p.x = e.clientX; p.y = e.clientY;
         gesture.moved += Math.abs(dx) + Math.abs(dy);
-        if (pts.size >= 3) {
-          // Three fingers, like a Mac trackpad: one swipe = one gesture.
-          gesture.tx = (gesture.tx || 0) + dx / pts.size; gesture.ty = (gesture.ty || 0) + dy / pts.size;
-          if (!gesture.fired && Math.hypot(gesture.tx, gesture.ty) > 45) {
-            gesture.fired = true; buzz(20);
-            const horiz = Math.abs(gesture.tx) > Math.abs(gesture.ty);
-            // Swipe left = the space on the right (like the trackpad); up = Mission Control; down = this app's windows.
-            const k = horiz ? (gesture.tx < 0 ? 'right' : 'left') : (gesture.ty < 0 ? 'up' : 'down');
-            sendJSON({ t: 'key', k, m: ['ctrl'] });
-          }
-        }
-        else if (gesture.fingers >= 3) {}   // fingers lifting after a three-finger gesture: nothing
+        if (pts.size >= 3 || gesture.fingers >= 3 || three.on || three.done) {}   // three fingers: see the touch handlers below
         else if (pts.size === 2) { sx += dx / 2; sy += dy / 2; }
         else if (!gesture.fired && gesture.fingers < 3) { mx += dx; my += dy; }
       });
@@ -274,11 +263,48 @@ enum PhoneRemotePage {
         const g = gesture; gesture = null;
         clearTimeout(g.holdTimer);
         if (g.dragging) { pad.classList.remove('drag'); sendJSON({ t: 'mb', b: 'l', d: false }); return; }
-        if (g.fired) return;
-        if (g.fingers >= 3) { if (g.moved < 30) { sendJSON({ t: 'key', k: '`', m: ['cmd'] }); buzz(8); } return; }   // ⌘` next window
+        if (g.fired || g.fingers >= 3 || three.done) return;
         if (performance.now() - g.start < 260 && g.moved < 12) { sendJSON({ t: 'c', b: g.fingers >= 2 ? 'r' : 'l' }); buzz(8); }
       };
       pad.addEventListener('pointerup', padUp); pad.addEventListener('pointercancel', padUp);
+
+      // Three fingers, like a Mac trackpad. Read from touch events: they see every finger even when the phone's
+      // browser stops sending pointer events once a third finger lands. One swipe = one gesture.
+      const three = { on: false, done: false, x: 0, y: 0, tx: 0, ty: 0, start: 0 };
+      const centroid = ts => { let x = 0, y = 0; for (const t of ts) { x += t.clientX; y += t.clientY; } return [x / ts.length, y / ts.length]; };
+      const fireThree = d => { if (three.done) return; three.done = true; buzz(20); sendJSON({ t: 'g', d }); };
+      const threeSwipe = () => {
+        if (Math.hypot(three.tx, three.ty) < 40) return false;
+        // Swipe left = the space on the right (like the trackpad); up = Mission Control; down = this app's windows.
+        fireThree(Math.abs(three.tx) > Math.abs(three.ty) ? (three.tx < 0 ? 'right' : 'left') : (three.ty < 0 ? 'up' : 'down'));
+        return true;
+      };
+      pad.addEventListener('touchstart', e => {
+        e.preventDefault();
+        if (document.activeElement && document.activeElement.blur) document.activeElement.blur();   // no "undo" gestures from a focused text box
+        if (e.touches.length >= 3 && !three.on) {
+          [three.x, three.y] = centroid(e.touches); three.tx = three.ty = 0; three.on = true; three.done = false; three.start = performance.now();
+          if (gesture) { clearTimeout(gesture.holdTimer); gesture.fingers = 3; }
+        }
+      }, { passive: false });
+      pad.addEventListener('touchmove', e => {
+        e.preventDefault();
+        if (!three.on || e.touches.length < 3) return;
+        const [x, y] = centroid(e.touches);
+        three.tx += x - three.x; three.ty += y - three.y; three.x = x; three.y = y;
+        threeSwipe();
+      }, { passive: false });
+      const threeEnd = e => {
+        if (!three.on) { if (!e.touches.length) three.done = false; return; }
+        if (e.touches.length >= 3) return;
+        // Fingers lifting (or the phone taking the touch over): a swipe that went far enough, or a quick tap = ⌘` next window.
+        if (!three.done && !threeSwipe() && performance.now() - three.start < 350 && Math.hypot(three.tx, three.ty) < 25) {
+          three.done = true; buzz(8); sendJSON({ t: 'g', d: 'tap' });
+        }
+        three.on = false;
+        if (!e.touches.length) { setTimeout(() => { three.done = false; }, 0); pts.clear(); if (gesture) { clearTimeout(gesture.holdTimer); if (gesture.dragging) { pad.classList.remove('drag'); sendJSON({ t: 'mb', b: 'l', d: false }); } gesture = null; } }
+      };
+      pad.addEventListener('touchend', threeEnd); pad.addEventListener('touchcancel', threeEnd);
 
       // Left / Right: held for as long as the finger is on them.
       for (const [id, b] of [['lbtn', 'l'], ['rbtn', 'r']]) {

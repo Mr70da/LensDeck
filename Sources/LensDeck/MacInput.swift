@@ -153,6 +153,26 @@ final class MacInput {
     static let mediaKeys: [String: Int32] = ["volumeup": 0, "volumedown": 1, "brightnessup": 2, "brightnessdown": 3, "mute": 7,
                                              "playpause": 16, "next": 17, "previous": 18]
 
+    /// A three-finger trackpad gesture from the phone: "left" / "right" (switch spaces and full-screen apps, like
+    /// ⌃← / ⌃→), "up" (Mission Control), "down" (this app's windows), "tap" (its next window, ⌘`).
+    /// Mission Control and App Exposé are opened directly, so they work even with their shortcuts turned off.
+    func gesture(_ d: String) {
+        switch d {
+        case "up": openMissionControl(appWindows: false)
+        case "down": openMissionControl(appWindows: true)
+        case "left", "right": key(d, mods: ["ctrl"])
+        case "tap": key("`", mods: ["cmd"])
+        default: break
+        }
+    }
+
+    private func openMissionControl(appWindows: Bool) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/System/Applications/Mission Control.app/Contents/MacOS/Mission Control")
+        if appWindows { p.arguments = ["2"] }
+        if (try? p.run()) == nil { key(appWindows ? "down" : "up", mods: ["ctrl"]) }
+    }
+
     /// ⌘⇥ that keeps ⌘ held while you tap again within a second, like flicking through the app switcher.
     func appSwitcher(backwards: Bool = false) {
         guard trusted else { needAccess(); return }

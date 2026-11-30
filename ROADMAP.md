@@ -69,7 +69,12 @@ Launch blockers: without these a stranger can't install, understand or trust the
 - [x] Keep the Mac awake; closed-lid use with only the glasses and the phone; open at login
 - [x] Smaller 2D glasses screen in Extend and Mirror mode
 
-## v1.6 — next
+## v1.6 — done
+
+- [x] Windows PC screen in the Virtual Desktop (browser share, no install) and Remote Desktop helper
+- [x] Three-finger gestures that work on real phones
+
+## v1.7 — next
 
 - Spatial photos and a 3D photo viewer (MPO, side-by-side, 360° photos)
 - Signed and notarized build (needs an Apple Developer account) so it opens without the

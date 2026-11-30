@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.6.0
+
+- **Your Windows PC in the Virtual Desktop:** File › Windows PC… (or Windows PC on the home screen). On the PC, open
+  the address it shows in Edge or Chrome and click Share screen — nothing to install, Windows 11 Home too. The PC's
+  screen floats next to your Mac's screens on the glasses, sent as hardware-encoded H.264 over your network
+  (up to 4K, 60 fps). It shows the picture; use the PC's own keyboard and mouse.
+- **Control Windows from the Mac:** the same window walks you through Remote Desktop with Microsoft's free Windows
+  App (Windows 11 Pro), and puts the Windows App window on a Virtual Desktop screen with one click.
+- **Three-finger gestures on the phone touchpad work on real phones.** Phones' browsers stop reporting fingers
+  once a third one lands (they keep three-finger swipes for undo or screenshots), so the gestures never reached
+  the Mac. LensDeck now reads all three fingers directly, and a swipe still counts when the phone cancels it
+  halfway. Swipe up and down open Mission Control and the app's windows directly, so they work even with their
+  keyboard shortcuts turned off.
+
 ## 1.5.0
 
 - **Phone as touchpad and keyboard:** a second tab on the phone controller turns it into the Mac's touchpad

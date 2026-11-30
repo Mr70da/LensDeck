@@ -30,7 +30,9 @@ enum HeadFollow: Int, CaseIterable {
 /// The panels stay put in the room while you turn your head (unless pinned, or head tracking is limited).
 final class WorkspaceView: NSView, SCNSceneRendererDelegate {
     final class Panel {
-        let capture: DisplayCapture
+        let capture: PanelSource
+        /// Not one of the Mac's screens (a Windows PC's stream): kept after them, and the mouse never jumps there.
+        var extra = false
         let node = SCNNode()
         let frame = SCNNode()
         let plane = SCNPlane(width: 1.6, height: 0.9)
@@ -39,7 +41,7 @@ final class WorkspaceView: NSView, SCNSceneRendererDelegate {
         var aspect: CGFloat = 16.0 / 9.0
         var lastTexture: MTLTexture?
 
-        init(capture: DisplayCapture) {
+        init(capture: PanelSource) {
             self.capture = capture
             let m = SCNMaterial()
             m.lightingModel = .constant
@@ -223,14 +225,18 @@ final class WorkspaceView: NSView, SCNSceneRendererDelegate {
 
     // MARK: Panels
 
-    func add(_ capture: DisplayCapture) {
+    /// A screen to show. The Mac's screens come first (in order); extra ones (a Windows PC) after them.
+    func add(_ capture: PanelSource, extra: Bool = false) {
         let p = Panel(capture: capture)
+        p.extra = extra
         world.addChildNode(p.node)
-        panelLock.lock(); panels.append(p); panelLock.unlock()
+        panelLock.lock()
+        if extra { panels.append(p) } else { panels.insert(p, at: panels.firstIndex { $0.extra } ?? panels.count) }
+        panelLock.unlock()
         layoutPanels(animated: false)
     }
 
-    func remove(_ capture: DisplayCapture) {
+    func remove(_ capture: PanelSource) {
         panelLock.lock()
         let gone = panels.filter { $0.capture === capture }
         panels.removeAll { $0.capture === capture }
@@ -256,12 +262,11 @@ final class WorkspaceView: NSView, SCNSceneRendererDelegate {
             return halfAngle(width: panelSize(aspect: panels[j].aspect).width)
         }
         let gap: Float = 2.5 * .pi / 180
-        switch i {
-        case 0: return 0
-        case 1: return half(0) + gap + half(1)
-        case 2: return -(half(0) + gap + half(2))
-        default: return 0
-        }
+        // 0 in front; then right, left, right, left… each next to the one before it on that side.
+        if i <= 0 { return 0 }
+        let prev = i <= 2 ? 0 : i - 2
+        let d = half(prev) + gap + half(i)
+        return i % 2 == 1 ? slotAngle(prev) + d : slotAngle(prev) - d
     }
 
     /// Puts every panel in its place on a circle around you, facing you. Pinned panels stay in front of your eyes.

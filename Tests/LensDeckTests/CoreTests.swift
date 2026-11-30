@@ -267,3 +267,22 @@ final class ScreenSizeTests: XCTestCase {
         XCTAssertEqual(ScreenFit.pictureRect(in: right, scale: 0.5, offset: .zero), CGRect(x: 2400, y: 270, width: 960, height: 540))
     }
 }
+
+final class PCStreamTests: XCTestCase {
+    /// Annex B → NAL units: 3- and 4-byte start codes, nothing lost or added.
+    func testNALUnits() {
+        let stream = Data([0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x68, 3, 0, 0, 0, 1, 0x65, 9, 9, 9])
+        let units = PCStream.nalUnits(stream)
+        XCTAssertEqual(units.count, 3)
+        XCTAssertEqual(units[0], Data([0x67, 1, 2]))
+        XCTAssertEqual(units[1], Data([0x68, 3]))
+        XCTAssertEqual(units[2], Data([0x65, 9, 9, 9]))
+        XCTAssertEqual(PCStream.nalUnits(Data([1, 2, 3])).count, 0)
+    }
+
+    /// The share page and the phone page both exist; the share page uses the PC's encoder.
+    func testSharePage() {
+        XCTAssertEqual(PCSharePage.html.contains("VideoEncoder"), true)
+        XCTAssertEqual(PCSharePage.html.contains("'pc'"), true)
+    }
+}

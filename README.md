@@ -346,6 +346,23 @@ windows that were on the glasses move to the stand-in and back. Movies, VR websi
 use the full view and turn it off while they run. In Mirror mode the Mac's own screen keeps mirroring what the glasses show,
 and Mirror comes back as before at 100%.
 
+### Windows PC next to your Mac
+**File › Windows PC…** (or **Windows PC** on the home screen) puts a Windows computer in the Virtual Desktop,
+floating beside your Mac's screens.
+
+**See its screen — nothing to install** (Windows 11 Home or Pro):
+1. The PC on the same Wi-Fi or network as the Mac.
+2. On the PC, open the address the window shows (`https://<your Mac>:8765/pc`) in Edge or Chrome.
+3. The browser warns the connection isn't private — the certificate is LensDeck's own. *Advanced → Continue*, once.
+4. Click **Share screen** and pick a screen. It appears as one more screen in the Virtual Desktop.
+
+The PC encodes its screen with its own graphics chip (H.264, up to 4K and 60 fps) and the Mac decodes it with its
+own; nothing leaves your network. It shows the picture only — use the PC's own keyboard and mouse.
+
+**Control it from the Mac — Remote Desktop** (Windows 11 Pro): turn on *Settings › System › Remote Desktop* on the
+PC, add the PC in Microsoft's free **Windows App** on the Mac, start the Virtual Desktop, then click **Put Windows App
+on a Virtual Desktop Screen** — the Mac's keyboard and mouse now drive Windows.
+
 ### Phone controller
 **Phone Controller** on the home screen (or File › Phone Controller…, ⇧⌘P) shows a QR code. Scan it with
 your phone (same Wi-Fi), and the phone's browser opens LensDeck's controller page — no app needed. The first

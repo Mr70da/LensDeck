@@ -29,10 +29,16 @@ final class PhoneRemote {
     /// ctr center, p still here), on the main queue.
     var onInput: (([String: Any]) -> Void)?
     var onConnectionChange: ((String?) -> Void)?
+    /// A computer sharing its screen from the /pc page connected (its name) or left (nil), on the main queue.
+    var onPC: ((String?) -> Void)?
+    /// One encoded frame from that computer, on the server's queue (see PCStream).
+    var onPCFrame: ((Data) -> Void)?
 
     private var listener: NWListener?
     private var clients: [ObjectIdentifier: Client] = [:]
     private weak var active: Client?
+    private weak var pc: Client?
+    private(set) var pcName: String?
     private let queue = DispatchQueue(label: "PhoneRemote")
     private(set) var phoneName: String?
     private(set) var error: String?
@@ -77,6 +83,14 @@ final class PhoneRemote {
         queue.async { self.active?.sendText("{\"t\":\"v\",\"ms\":\(milliseconds)}") }
     }
 
+    /// Ask the sharing computer for a key frame (the Mac's decoder starts there).
+    func requestPCKeyFrame() {
+        queue.async { self.pc?.sendText("{\"t\":\"kf\"}") }
+    }
+
+    /// https://<this Mac's address>:8765/pc — what a Windows PC opens to share its screen.
+    var pcURL: String? { url.map { $0 + "/pc" } }
+
     /// Show a short message on the phone (what the buttons do right now).
     func hint(_ text: String) {
         let json = (try? JSONSerialization.data(withJSONObject: ["t": "h", "s": text])).flatMap { String(data: $0, encoding: .utf8) }
@@ -99,6 +113,11 @@ final class PhoneRemote {
             guard let self, let c else { return }
             self.clients.removeValue(forKey: ObjectIdentifier(c))
             if self.active === c { self.active = nil; self.setPhone(nil) }
+            if self.pc === c { self.pc = nil; DispatchQueue.main.async { self.pcName = nil; self.onPC?(nil) } }
+        }
+        c.onBinary = { [weak self, weak c] data in
+            guard let self, let c, c.isPC, self.pc === c else { return }
+            self.onPCFrame?(data)
         }
         c.onMessage = { [weak self, weak c] text in
             guard let self, let c else { return }
@@ -110,6 +129,17 @@ final class PhoneRemote {
     private func handle(_ text: String, from c: Client) {
         guard let data = text.data(using: .utf8), let m = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let t = m["t"] as? String else { return }
+        // A computer sharing its screen (the /pc page) — never the phone.
+        if t == "pc" {
+            c.isPC = true
+            let old = pc
+            pc = c
+            if let old, old !== c { old.conn.cancel() }   // the newest computer wins
+            let name = (m["n"] as? String).map { $0.isEmpty ? "PC" : $0 } ?? "PC"
+            DispatchQueue.main.async { self.pcName = name; self.onPC?(name) }
+            return
+        }
+        if c.isPC { return }
         if active !== c {
             active = c
             setPhone((m["n"] as? String) ?? "Phone")
@@ -209,7 +239,11 @@ final class PhoneRemote {
 private final class Client {
     let conn: NWConnection
     var onMessage: ((String) -> Void)?
+    var onBinary: ((Data) -> Void)?
     var onClose: (() -> Void)?
+    /// This connection is a computer sharing its screen.
+    var isPC = false
+    private var partial: (opcode: UInt8, data: Data)?
     private var buffer = Data()
     private var isSocket = false
     private var closed = false
@@ -235,7 +269,7 @@ private final class Client {
     }
 
     private func receive() {
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, done, error in
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, done, error in
             guard let self else { return }
             if let data { self.buffer.append(data); self.process() }
             if done || error != nil { self.close(); return }
@@ -250,9 +284,22 @@ private final class Client {
             buffer.removeSubrange(..<end.upperBound)
             handleHTTP(head)
         }
-        while isSocket, let frame = nextFrame() {
+        while isSocket, let raw = nextFrame() {
+            var frame = (opcode: raw.opcode, payload: raw.payload)
+            // A message split over several frames: collect it until the last one.
+            if raw.opcode == 0x0 {
+                guard var p = partial else { continue }
+                p.data.append(raw.payload)
+                if !raw.fin { partial = p; continue }
+                partial = nil
+                frame = (p.opcode, p.data)
+            } else if (raw.opcode == 0x1 || raw.opcode == 0x2) && !raw.fin {
+                partial = (raw.opcode, raw.payload)
+                continue
+            }
             switch frame.opcode {
             case 0x1: onMessage?(String(decoding: frame.payload, as: UTF8.self))
+            case 0x2: onBinary?(frame.payload)
             case 0x8: close(); return
             case 0x9: send(opcode: 0xA, frame.payload)
             default: break
@@ -276,18 +323,21 @@ private final class Client {
             isSocket = true
             return
         }
-        let (status, type, body): (String, String, Data) = path == "/" || path.hasPrefix("/?")
+        let page = path.split(separator: "?").first.map(String.init) ?? path
+        let (status, type, body): (String, String, Data) = page == "/"
             ? ("200 OK", "text/html; charset=utf-8", Data(PhoneRemotePage.html.utf8))
+            : page == "/pc" || page == "/pc/"
+            ? ("200 OK", "text/html; charset=utf-8", Data(PCSharePage.html.utf8))
             : ("404 Not Found", "text/plain", Data("Not found".utf8))
         let reply = "HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
         conn.send(content: Data(reply.utf8) + body, completion: .contentProcessed { [weak self] _ in self?.close() })
     }
 
     /// One complete WebSocket frame from the buffer (client frames are masked).
-    private func nextFrame() -> (opcode: UInt8, payload: Data)? {
+    private func nextFrame() -> (opcode: UInt8, fin: Bool, payload: Data)? {
         let b = [UInt8](buffer.prefix(14))
         guard b.count >= 2 else { return nil }
-        let opcode = b[0] & 0x0F, masked = b[1] & 0x80 != 0
+        let opcode = b[0] & 0x0F, fin = b[0] & 0x80 != 0, masked = b[1] & 0x80 != 0
         var len = Int(b[1] & 0x7F), offset = 2
         if len == 126 { guard b.count >= 4 else { return nil }; len = Int(b[2]) << 8 | Int(b[3]); offset = 4 }
         else if len == 127 {
@@ -300,9 +350,21 @@ private final class Client {
         let start = buffer.startIndex
         let mask = masked ? [UInt8](buffer[(start + offset)..<(start + offset + 4)]) : [0, 0, 0, 0]
         var payload = [UInt8](buffer[(start + offset + maskLen)..<(start + offset + maskLen + len)])
-        if masked { for i in payload.indices { payload[i] ^= mask[i % 4] } }
+        if masked {
+            // Unmask 4 bytes at a time (screen frames are big).
+            let m32 = UInt32(mask[0]) | UInt32(mask[1]) << 8 | UInt32(mask[2]) << 16 | UInt32(mask[3]) << 24
+            payload.withUnsafeMutableBytes { raw in
+                let words = raw.count / 4
+                if words > 0 {
+                    let w = raw.baseAddress!.assumingMemoryBound(to: UInt32.self)
+                    for i in 0..<words { w[i] ^= m32 }
+                }
+                for i in (words * 4)..<raw.count { raw[i] ^= mask[i % 4] }
+            }
+        }
         buffer.removeSubrange(start..<(start + offset + maskLen + len))
-        return (opcode, Data(payload))
+        if buffer.isEmpty { buffer = Data() }   // fresh storage, so indices start at 0 again
+        return (opcode, fin, Data(payload))
     }
 
     func sendText(_ s: String) { send(opcode: 0x1, Data(s.utf8)) }

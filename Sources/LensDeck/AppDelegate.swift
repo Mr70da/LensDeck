@@ -37,6 +37,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // Phone controller
     private let phone = PhoneRemote()
     private var phoneWindow: PhoneControllerWindow?
+    /// A Windows PC's screen, shared from its browser, shown in the Virtual Desktop.
+    private let pcStream = PCStream()
+    private var pcWindow: WindowsPCWindow?
     private var lastPhone = PhoneState()
     private var phoneAim: (yaw: Double, pitch: Double)?
     private var phoneRepeatAt = Date.distantPast
@@ -164,6 +167,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.phoneWindow?.update(url: self.phone.url, phone: name, error: self.phone.error)
             if self.homeVisible { self.refreshHome() }
             if let name { self.flashAnywhere("📱 \(name) connected — point and press the trigger") }
+        }
+        phone.onPCFrame = { [weak self] in self?.pcStream.receive($0) }
+        pcStream.requestKeyFrame = { [weak self] in self?.phone.requestPCKeyFrame() }
+        phone.onPC = { [weak self] name in
+            guard let self else { return }
+            self.pcStream.reset()
+            self.workspace?.setExtraScreen(name == nil ? nil : self.pcStream)
+            if name != nil { self.phone.requestPCKeyFrame() }
+            self.updatePCWindow()
+            self.flashAnywhere(name == nil ? "Windows PC disconnected" : "🖥 Your PC is sharing its screen")
         }
         if Settings.phoneController { phone.start() }
         phone.onInput = { [weak self] in self?.phoneInput($0) }
@@ -844,6 +857,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         headTracker.start()
         NSCursor.unhide()
         w.start()
+        if phone.pcName != nil { w.setExtraScreen(pcStream) }
+        updatePCWindow()
 
         guard glasses.isConnected else {
             // No glasses: a preview in this window.
@@ -887,6 +902,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
         if goHome { showHome() }
+        updatePCWindow()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.screenSize.sync() }
     }
 
@@ -963,6 +979,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .shortcuts: showShortcuts()
         case .settings: showSettings(nil)
         case .phone: showPhoneController(nil)
+        case .windowsPC: showWindowsPC(nil)
         case .setupGuide: showSetupGuide(nil)
         case .quit: NSApp.terminate(nil)
         case .recent(let url): open(url)
@@ -1419,6 +1436,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private var browserHaptics: ((Int) -> Void)?
 
+    @objc func showWindowsPC(_ sender: Any?) {
+        Settings.phoneController = true   // the same secure server as the phone controller
+        phone.start()
+        if pcWindow == nil {
+            let w = WindowsPCWindow()
+            w.onStartVirtualDesktop = { [weak self] in
+                guard let self else { return }
+                if self.workspace == nil { self.startWorkspace() }
+                self.updatePCWindow()
+            }
+            w.virtualScreens = { [weak self] in self?.workspace?.displays.compactMap(\.screen) ?? [] }
+            pcWindow = w
+        }
+        updatePCWindow()
+        pcWindow?.showWindow(nil)
+        pcWindow?.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func updatePCWindow() {
+        pcWindow?.update(url: phone.pcURL, pc: phone.pcName, stream: pcStream, workspaceRunning: workspace != nil)
+    }
+
     @objc func showPhoneController(_ sender: Any?) {
         Settings.phoneController = true
         phone.start()
@@ -1487,6 +1527,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let dx = num("x"), dy = num("y"), v = hypot(dx, dy)
             let gain = Settings.touchpadSpeed * (1 + min(v / 14, 2.5))
             macInput.move(by: CGPoint(x: dx * gain, y: dy * gain))
+        case "g": macInput.gesture(m["d"] as? String ?? "")
         case "mb": macInput.button(button, down: (m["d"] as? Bool) ?? false)
         case "c": macInput.click(button)
         case "w": macInput.scroll(dx: -num("x") * 2, dy: -num("y") * 2)
@@ -1689,6 +1730,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ph.keyEquivalentModifierMask = [.command, .shift]
         ph.target = self
         fileMenu.addItem(ph)
+        let pc = NSMenuItem(title: "Windows PC…", action: #selector(showWindowsPC(_:)), keyEquivalent: "")
+        pc.target = self
+        fileMenu.addItem(pc)
         fileItem.submenu = fileMenu
         main.addItem(fileItem)
 

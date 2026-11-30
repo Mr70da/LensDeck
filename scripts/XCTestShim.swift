@@ -42,6 +42,8 @@ func XCTAssertLessThanOrEqual<T: Comparable>(_ a: T, _ b: T, _ m: String = "", f
             ("Phone.pageKeysExist", { PhoneKeyboardTests().testPageKeysExist() }),
             ("KeepAwake.modes", { PhoneKeyboardTests().testKeepAwakeModes() }),
             ("ScreenSize.pictureRect", { ScreenSizeTests().testPictureRect() }),
+            ("PC.nalUnits", { PCStreamTests().testNALUnits() }),
+            ("PC.sharePage", { PCStreamTests().testSharePage() }),
         ]
         for (name, t) in tests {
             let before = failures

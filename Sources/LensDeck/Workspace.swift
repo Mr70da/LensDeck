@@ -75,6 +75,16 @@ final class Workspace {
         displays = []   // releasing them removes the screens; their windows move back to the Mac's screen
     }
 
+    /// Another computer's screen (a Windows PC sharing from its browser) as one more floating screen,
+    /// after the Mac's; nil removes it.
+    private var extra: PanelSource?
+    func setExtraScreen(_ source: PanelSource?) {
+        if let old = extra, old !== source { view.remove(old) }
+        if let source, extra !== source { view.add(source, extra: true) }
+        extra = source
+        if source != nil { view.flash("Windows PC screen added", duration: 2) }
+    }
+
     private func addDisplay(arrange: Bool = true) {
         let index = displays.count
         guard index < 3, let d = VirtualDisplay(index: index) else { return }
