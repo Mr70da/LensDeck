@@ -7,6 +7,17 @@ import CVirtualDisplay
 final class VirtualDisplay {
     let display: CGVirtualDisplay
     let index: Int
+    /// The biggest picture it can have (see init).
+    let maxPixels: CGSize
+
+    /// Room for a HiDPI screen of `width`×`height` points and nothing bigger, so it starts at that size.
+    static func maxPixels(width: Int, height: Int) -> CGSize {
+        CGSize(width: min(max(width, 640) * 2, 7680), height: min(max(height, 480) * 2, 4320))
+    }
+    /// Can this screen be `width`×`height` points sharp (HiDPI), or does it need to be made again, bigger?
+    func fits(width: Int, height: Int) -> Bool {
+        CGFloat(width * 2) <= maxPixels.width && CGFloat(height * 2) <= maxPixels.height
+    }
     var displayID: CGDirectDisplayID { display.displayID }
 
     /// Sizes offered in System Settings › Displays. HiDPI: each mode is drawn at twice the size and the
@@ -36,6 +47,7 @@ final class VirtualDisplay {
         d.name = name ?? "Glasses Screen \(index + 1)"
         d.maxPixelsWide = UInt32(maxPixels.width)
         d.maxPixelsHigh = UInt32(maxPixels.height)
+        self.maxPixels = maxPixels
         d.sizeInMillimeters = CGSize(width: 600, height: 340)   // a 27" monitor: macOS picks sensible text sizes
         d.vendorID = 0x5342   // "SB"
         d.productID = 0x5600 + UInt32(index)

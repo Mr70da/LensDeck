@@ -87,13 +87,15 @@ final class Workspace {
 
     private func addDisplay(arrange: Bool = true) {
         let index = displays.count
-        guard index < 3, let d = VirtualDisplay(index: index) else { return }
+        let res = savedResolution(index)
+        // Only as big as its size: a screen with room to spare starts huge, and on Macs that drive one external
+        // display that makes macOS drop the glasses.
+        guard index < 3, let d = VirtualDisplay(index: index, maxPixels: VirtualDisplay.maxPixels(width: res.w, height: res.h)) else { return }
         displays.append(d)
         let c = DisplayCapture(displayID: d.displayID)
         c.onError = { [weak self] in self?.onError?($0) }
         captures.append(c)
         view.add(c)
-        let res = savedResolution(index)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             d.setResolution(width: res.w, height: res.h) {
                 c.start(size: d.pixelSize)
@@ -118,13 +120,39 @@ final class Workspace {
         for i in targets where displays.indices.contains(i) {
             while all.count <= i { all.append("1920x1080") }
             all[i] = "\(width)x\(height)"
-            let d = displays[i], c = captures[i]
-            d.setResolution(width: width, height: height) { c.resize(d.pixelSize) }
+            resize(i, width: width, height: height)
         }
         UserDefaults.standard.set(all, forKey: "workspaceResolutions")
         let which = index.map { "Screen \($0 + 1)" } ?? "All screens"
         view.flash("\(which): \(width)×\(height)")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.arrange() }
+    }
+
+    /// Screen `i` to a new size; a screen without room for it is made again, bigger (same place, same spot in
+    /// the arrangement; macOS moves its windows to the new one).
+    private func resize(_ i: Int, width: Int, height: Int) {
+        guard displays.indices.contains(i) else { return }
+        let d = displays[i], c = captures[i]
+        if d.fits(width: width, height: height) {
+            d.setResolution(width: width, height: height) { c.resize(d.pixelSize) }
+            return
+        }
+        c.stop()
+        view.remove(c)
+        displays.remove(at: i)   // the old screen goes away first (the new one has the same name)
+        captures.remove(at: i)
+        guard let nd = VirtualDisplay(index: i, maxPixels: VirtualDisplay.maxPixels(width: width, height: height)) else { return }
+        let nc = DisplayCapture(displayID: nd.displayID)
+        nc.onError = { [weak self] in self?.onError?($0) }
+        displays.insert(nd, at: i)
+        captures.insert(nc, at: i)
+        view.add(nc, at: i)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            nd.setResolution(width: width, height: height) {
+                nc.start(size: nd.pixelSize)
+                self?.arrange()
+            }
+        }
     }
 
     func resolution(of i: Int) -> CGSize { displays.indices.contains(i) ? displays[i].size : .zero }
@@ -225,8 +253,7 @@ final class Workspace {
         for (i, r) in l.resolutions.enumerated() where i < displays.count {
             let p = r.split(separator: "x").compactMap { Int($0) }
             if p.count == 2, resolution(of: i) != CGSize(width: p[0], height: p[1]) {
-                let d = displays[i], c = captures[i]
-                d.setResolution(width: p[0], height: p[1]) { c.resize(d.pixelSize) }
+                resize(i, width: p[0], height: p[1])
             }
         }
         view.distance = l.distance

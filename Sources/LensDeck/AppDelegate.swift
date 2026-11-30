@@ -876,6 +876,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         updatePCWindow()
 
         workspace3DAskedAt = nil
+        workspaceDropWarned = false
         placeWorkspace(firstTime: true)
     }
 
@@ -909,6 +910,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             if let since = workspaceGoneSince, Date().timeIntervalSince(since) < 2.4 { retry(after: 0.3); return }
             workspaceGoneSince = nil
+            // Still plugged in over USB, but macOS dropped their picture: this Mac can't drive the glasses and all
+            // these screens. One screen fewer at a time until they're back.
+            if glasses.isConnected, w.screenCount > 1, Date().timeIntervalSince(workspaceShrunkAt) > 4 {
+                let n = w.screenCount - 1
+                workspaceShrunkAt = Date()
+                w.setScreenCount(n)
+                showWorkspacePreview(w, message: "macOS dropped the glasses — this Mac can't drive them with that many screens. "
+                                     + "Trying \(n) screen\(n == 1 ? "" : "s")…")
+                retry(after: 4)
+                return
+            }
+            if glasses.isConnected, w.screenCount == 1, !firstTime {
+                showWorkspacePreview(w, message: workspaceDropWarned ? nil : "macOS dropped the glasses. Try Mirror mode in System Settings › Displays, "
+                                     + "or close the lid, so this Mac has room for them and the Virtual Desktop.")
+                workspaceDropWarned = true
+                retry(after: 4)
+                return
+            }
             showWorkspacePreview(w, message: firstTime
                 ? "Glasses not found — showing a preview here. Plug them in and it moves to them."
                 : "Glasses disconnected — showing a preview here until they're back.")
@@ -940,6 +959,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if !firstTime { w.view.flash("On the glasses", duration: 1.5) }
     }
     private var workspaceGoneSince: Date?
+    private var workspaceShrunkAt = Date.distantPast
+    private var workspaceDropWarned = false
 
     /// The Virtual Desktop as a preview in this window (no glasses).
     private func showWorkspacePreview(_ w: Workspace, message: String?) {
@@ -974,7 +995,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         if goHome { showHome() }
         updatePCWindow()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.screenSize.sync() }
+        // Your own display arrangement again (Mirror mode included) — the Virtual Desktop changed it while it ran.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self, self.workspace == nil else { return }
+            CGRestorePermanentDisplayConfiguration()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.screenSize.sync() }
+        }
     }
 
     /// Keeps the glasses' window covering the glasses when they switch 2D/3D.

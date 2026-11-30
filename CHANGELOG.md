@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.2
+
+- **Virtual Desktop on Macs that drive one external display (MacBook Neo, MacBook Air):** its screens no longer start
+  at a huge default size, which made macOS drop the glasses. Each screen is made only as big as the size you chose
+  (and made again if you pick a bigger one). If the glasses still drop, it removes one screen at a time until
+  they're back, and tells you.
+- **Closing the Virtual Desktop puts your display arrangement back** (Mirror mode included).
+
 ## 1.6.1
 
 - **Fix: the smaller 2D screen froze the Mac in Extend mode** on Macs that drive only one external display (like

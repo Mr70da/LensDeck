@@ -226,12 +226,13 @@ final class WorkspaceView: NSView, SCNSceneRendererDelegate {
     // MARK: Panels
 
     /// A screen to show. The Mac's screens come first (in order); extra ones (a Windows PC) after them.
-    func add(_ capture: PanelSource, extra: Bool = false) {
+    func add(_ capture: PanelSource, extra: Bool = false, at index: Int? = nil) {
         let p = Panel(capture: capture)
         p.extra = extra
         world.addChildNode(p.node)
         panelLock.lock()
-        if extra { panels.append(p) } else { panels.insert(p, at: panels.firstIndex { $0.extra } ?? panels.count) }
+        let macCount = panels.firstIndex { $0.extra } ?? panels.count
+        if extra { panels.append(p) } else { panels.insert(p, at: min(index ?? macCount, macCount)) }
         panelLock.unlock()
         layoutPanels(animated: false)
     }
